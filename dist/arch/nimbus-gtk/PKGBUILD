@@ -1,0 +1,39 @@
+# Maintainer: Peritius <peritius@users.noreply.github.com>
+#
+# The GTK build. For the Qt one see ../nimbus-qt.
+#
+# pkgver follows the release tag: the source line below checks out v$pkgver, so
+# bumping this one line is all a release needs. `make arch-gtk` rewrites it from
+# git describe before calling makepkg, which is what keeps it from drifting.
+pkgname=nimbus-gtk
+pkgver=1.0.21
+pkgrel=1
+pkgdesc="Lightweight weather tray app with a 7-day forecast (GTK 3 build)"
+arch=('x86_64')
+url="https://github.com/Peritius/Nimbus"
+license=('GPL-3.0-or-later')
+depends=('gtk3')
+makedepends=('go')
+# This build replaces the pre-split `nimbus` package, exactly like the RPM and
+# the .deb do. The Qt build carries none of this: it installs alongside.
+provides=('nimbus')
+conflicts=('nimbus')
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+build() {
+  cd Nimbus
+  make gtk
+}
+
+package() {
+  cd Nimbus
+  install -Dm755 build/nimbus-gtk "$pkgdir/usr/bin/nimbus-gtk"
+  install -Dm644 dist/nimbus-gtk.desktop \
+    "$pkgdir/usr/share/applications/nimbus-gtk.desktop"
+  install -Dm644 nimbus1.png "$pkgdir/usr/share/pixmaps/nimbus-gtk.png"
+  install -Dm644 LICENSE \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 THIRD-PARTY-LICENSES \
+    "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-LICENSES"
+}

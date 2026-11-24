@@ -1,0 +1,38 @@
+# Maintainer: Peritius <peritius@users.noreply.github.com>
+#
+# The Qt build. It installs next to nimbus-gtk rather than replacing it: same
+# configuration file, different window toolkit, both binaries on PATH.
+#
+# pkgver follows the release tag: the source line below checks out v$pkgver, so
+# bumping this one line is all a release needs. `make arch-qt` rewrites it from
+# git describe before calling makepkg, which is what keeps it from drifting.
+pkgname=nimbus-qt
+pkgver=1.0.21
+pkgrel=1
+pkgdesc="Lightweight weather tray app with a 7-day forecast (Qt 6 build)"
+arch=('x86_64')
+url="https://github.com/Peritius/Nimbus"
+license=('GPL-3.0-or-later')
+# qt6-base is both the runtime and the build dependency: the binary loads
+# libQt6Widgets at startup, and the shim needs qmake6 to find the headers.
+depends=('qt6-base')
+makedepends=('go' 'gcc' 'qt6-base')
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+build() {
+  cd Nimbus
+  make qt
+}
+
+package() {
+  cd Nimbus
+  install -Dm755 build/nimbus-qt "$pkgdir/usr/bin/nimbus-qt"
+  install -Dm644 dist/nimbus-qt.desktop \
+    "$pkgdir/usr/share/applications/nimbus-qt.desktop"
+  install -Dm644 nimbus1.png "$pkgdir/usr/share/pixmaps/nimbus-qt.png"
+  install -Dm644 LICENSE \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 THIRD-PARTY-LICENSES \
+    "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-LICENSES"
+}

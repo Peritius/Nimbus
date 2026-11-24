@@ -17,4 +17,7 @@ dist/rpm/SOURCES/
 dist/rpm/RPMS/
 dist/rpm/SRPMS/
 dist/rpm/nimbus-*-build.spec
+dist/arch/*/src/
+dist/arch/*/pkg/
+dist/arch/*/*.pkg.tar.*
 internal/qt/libnimbusqt.so

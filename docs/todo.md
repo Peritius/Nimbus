@@ -15,15 +15,6 @@
 
 ### P1 — паритет
 
-- [ ] **Шаг 2. Позиция панели в Go.**
-      `corner`/`clamp`/`inside` живут трижды: GTK (`placePanel`, тест в
-      `internal/ui/settings_linux_test.go`), Win32 (`pointerAnchor`,
-      `rememberedWork`), C++ (`Panel::place`). Третья копия — причина бага Qt.
-      Сделать `panelspec.Origin(size, want, pointer, work) (Point, bool)`,
-      добавить `nimbus_qt_forecast_size(&w,&h)` (с `adjustSize`) и
-      `nimbus_qt_forecast_show(id, x, y, tramp)`, который только `move`.
-      Тесты перенести в общий пакет, копии удалить.
-
 - [ ] **Шаг 3. `internal/panelctl` — жизненный цикл панели.** Главный выигрыш.
       Три копии (ожидание кэша, 5-секундный fallback, toggle, подписка на
       `weather.UpdateCh`, отписка): `internal/ui/forecast_linux.go`,
@@ -66,6 +57,25 @@
 
 ### P2 — продукт и UX
 
+- [ ] **Wayland: панель у края, рядом с курсором.** Сейчас `panelspec.Origin`
+      отдаёт абсолютные координаты, и для X11 с XWayland это верно: `move()` там
+      работает. Под нативным Wayland клиент не может поставить toplevel, и
+      `move()` молча игнорируется — панель открывается там, куда её положил
+      композитор, а `OnMove` не срабатывает никогда.
+      Путь, который не трогает X11: оставить `Origin` как есть и добавить рядом
+      «якорь» — сторону рабочей области (top/bottom + left/right) и отступ.
+      Угол уже выбирается по курсору, так что якорь выводится из того же
+      решения. Применять его через layer-shell: `gtk-layer-shell` для GTK 3 и
+      `LayerShellQt` для Qt 6. Обе — новые зависимости, поэтому сначала
+      проверить, что реально даёт Xwayland (в VM панель идёт через него и
+      позиционируется верно), и только потом решать, стоит ли нативная
+      поддержка цены. Протокол поддерживают KWin и wlroots-композиторы; Mutter
+      в GNOME — нет, там останется позиция от композитора.
+      Чего не будет: точных координат. Под Wayland их нет ни у клиента, ни у
+      нас; запоминать можно угол и монитор.
+      Критерий: под Plasma на нативном Wayland панель открывается в углу рабочей
+      области рядом с курсором, перетаскивание либо меняет угол, либо не
+      предлагается; под X11 и XWayland поведение прежнее.
 - [ ] **Иконка трея: реальные цвет и тема.** `icons.MakeIcon` игнорирует `code`
       и `theme`, хотя README и `tray.go` обещают цвет по температуре. Цифры
       рисуются `basicfont.Face7x13` с nearest-апскейлом; на Linux уходит кадр
@@ -98,9 +108,35 @@
   KWin. Документируем как ограничение.
 - **Переписывание на другой язык.** Дублирование создают три тулкита, а не Go.
 - **Один Qt на всё.** Потеря нативности в GNOME и Qt в Windows-сборке.
+- **Явная поддержка openSUSE.** Поддерживаемые платформы — Windows и на Linux
+  Debian/Ubuntu, Fedora, Arch. RPM-пакеты не содержат Fedora-специфики и на
+  openSUSE обычно ставятся, но этого никто не проверяет: раздел `zypper` из
+  README убран, openSUSE-баги чинятся только если воспроизводятся на одной из
+  трёх основных систем.
 
 ## Готово
 
+- 2026-11-24 — границы платформ. Поддерживаемые: Windows и на Linux
+  Debian/Ubuntu, Fedora, Arch. Для Arch добавлены `dist/arch/nimbus-gtk` и
+  `dist/arch/nimbus-qt` с PKGBUILD: `makepkg -si` собирает из тега и ставит
+  бинарь, `.desktop`, иконку и лицензии. Цель `make arch-*` подставляет
+  `pkgver` из `git describe`. openSUSE из README убран, Wayland-позиция
+  вынесена в план (P2).
+- 2026-11-24 — шаг 2 плана A: позиция панели считается в Go. `panelspec.Origin`
+  и `panelspec.WorkArea` заменили три копии арифметики — GTK
+  (`panelOrigin`/`corner`/`clampToArea`/`inside`/`rememberedArea`), Win32
+  (`panelCorner`/`clampToWork`/`pointerWork`/`rememberedWork`) и C++
+  (`Panel::place`). Qt получил `nimbus_qt_forecast_size`, `nimbus_qt_pointer`,
+  `nimbus_qt_monitor_at` и `show`, который только `move`; панель больше не
+  прыгает к сохранённой позиции при пересоздании. Тесты переехали в
+  `internal/panelspec/origin_test.go`; `internal/ui/settings_linux_test.go`
+  удалён.
+- 2026-11-18 — шаг 1 плана A: `internal/panelspec`. Метрики панели (ширина,
+  отступы, зазоры, кегли, толщины правил, `NumCols`/`ColCond`) живут в одном
+  пакете; GTK собирает из них CSS, Win32 читает напрямую, Qt получает их
+  аргументами `nimbus_qt_forecast_begin`. Устранены расхождения `pagePadTop`
+  (4 vs 6) и толщины правила (2 vs 1). Высоты при 96 DPI: GTK 278, Win32 270 —
+  остаток целиком из метрик шрифта (Pango 21 px на строку против GDI 20).
 - 2026-11-17 — нулевой шаг: `test(weather): cover the forecast cache`
   (`514a8ec`), `chore(weather): drop the unused Emoji helper` (`f11b13a`),
   удалён устаревший `stash@{0}`.

@@ -1,0 +1,5 @@
+# makepkg reads PKGBUILD with bash, and a CRLF line ending turns every value
+# into "nimbus-gtk\r": the package then builds under a name nobody asked for.
+# The Arch build is the one place in this repository where the line ending is
+# part of the file's meaning.
+dist/arch/**/PKGBUILD text eol=lf

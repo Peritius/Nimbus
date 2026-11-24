@@ -185,11 +185,25 @@ rpm-%:
 	sed 's/^Version:.*/Version: $(VERSION)/' dist/rpm/nimbus-$*.spec > dist/rpm/nimbus-$*-build.spec
 	rpmbuild -bb --define "_topdir $(PWD)/dist/rpm" dist/rpm/nimbus-$*-build.spec
 
+# The PKGBUILD names a release tag in its source line, so its pkgver has to be
+# the version being released. It is rewritten here for the same reason the spec
+# and the Debian control file are: a package built by hand from a stale version
+# string would carry the previous release's sources and say otherwise.
+#
+# Unlike deb-* and rpm-*, nothing is built in this tree first - makepkg clones
+# the tag and builds from it, which is the point of a source package. Run from
+# the package directory because makepkg only reads a file called PKGBUILD.
+arch-%:
+	cd dist/arch/nimbus-$* && \
+		sed -i 's/^pkgver=.*/pkgver=$(VERSION)/' PKGBUILD && \
+		makepkg -f
+
 clean-shim:
 	rm -f internal/qt/libnimbusqt.so
 
 clean:
 	rm -rf $(BUILD_DIR) dist/debian/nimbus-gtk dist/debian/nimbus-qt
 	rm -rf dist/rpm/BUILD dist/rpm/RPMS dist/rpm/SRPMS
+	rm -rf dist/arch/*/src dist/arch/*/pkg dist/arch/*/*.pkg.tar.*
 	rm -f dist/rpm/nimbus-*-build.spec internal/qt/libnimbusqt.so
 	rm -f dist/nimbus-*.deb

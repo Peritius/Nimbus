@@ -45,17 +45,23 @@ sudo apt install ./nimbus-gtk_1.0.0-1_amd64.deb    # GTK build
 sudo apt install ./nimbus-qt_1.0.0-1_amd64.deb     # Qt build
 ```
 
-#### RHEL / Rocky / Fedora
+#### Fedora (RPM)
 ```bash
 sudo dnf install nimbus-gtk-1.0.0-1.x86_64.rpm
 sudo dnf install nimbus-qt-1.0.0-1.x86_64.rpm
 ```
 
-#### openSUSE
+#### Arch Linux
+The PKGBUILDs build from the release tag and install the binary, the `.desktop`
+file, the icon and the licences — nothing has to be assembled by hand.
 ```bash
-sudo zypper install nimbus-gtk-1.0.0-1.x86_64.rpm
-sudo zypper install nimbus-qt-1.0.0-1.x86_64.rpm
+cd dist/arch/nimbus-gtk && makepkg -si    # GTK build
+cd dist/arch/nimbus-qt  && makepkg -si    # Qt build
 ```
+
+Supported platforms: Windows, and on Linux Debian/Ubuntu, Fedora and Arch. The
+packages carry nothing distribution-specific, so they often install elsewhere,
+but only these are built and tested.
 
 ## Build from source
 
