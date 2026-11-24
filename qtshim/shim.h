@@ -122,10 +122,11 @@ int nimbus_qt_can_theme(void);
 
 // ---- the forecast panel ----
 //
-// Built in four steps: begin, then the five headers, then a call per day, then
-// show. State between the calls belongs to the shim and is discarded by the next
-// begin, so an abandoned half-built panel cannot leak into the next one. All four
-// must be called on the Qt thread, which means from inside a nimbus_qt_invoke.
+// Built in five steps: begin, then the five headers, then a call per day, then
+// size, then show. State between the calls belongs to the shim and is discarded
+// by the next begin, so an abandoned half-built panel cannot leak into the next
+// one. All of them must be called on the Qt thread, which means from inside a
+// nimbus_qt_invoke.
 
 // nimbus_qt_forecast_begin starts a new panel. The title is the window's, and
 // the rest are the layout metrics from internal/panelspec - passed as scalars
@@ -153,9 +154,31 @@ void nimbus_qt_forecast_header(const char *caption, int align);
 void nimbus_qt_forecast_row(const char *day, const char *symbol, const char *temp,
                             const char *wind, const char *precip);
 
-// nimbus_qt_forecast_show puts the panel on screen. have_at asks for the
-// remembered position in x,y; without it the panel is anchored at the work-area
-// corner nearest the pointer.
+// nimbus_qt_forecast_size builds the window from what begin, header and row
+// accumulated, lays it out and reports its size in w and h. It does not show it:
+// the panel is invisible until nimbus_qt_forecast_show, which is what lets Go
+// place it before it is ever mapped.
+//
+// This exists because the position is decided in Go - panelspec.Origin, shared
+// with the other two backends - and that decision needs the panel's real size,
+// which a content-hugging layout only has after it has run. Returns 1 if there
+// is a panel to show, 0 if not (no toolkit, or one is already up).
+int nimbus_qt_forecast_size(int *w, int *h);
+
+// nimbus_qt_pointer reports the pointer's position in x and y, in the same
+// global coordinates the monitor rectangles use. Returns 0 when there is no
+// pointer to read.
+int nimbus_qt_pointer(int *x, int *y);
+
+// nimbus_qt_monitor_at fills out with the monitor under x,y: out[0..3] are the
+// geometry's x, y, width and height, out[4..7] the work area's. Returns 1 if a
+// monitor is there, 0 otherwise - which is how the Go side learns that a
+// remembered position is on a display that is no longer attached.
+int nimbus_qt_monitor_at(int x, int y, int *out);
+
+// nimbus_qt_forecast_show puts the panel on screen. have_at says whether x,y is
+// a position to move to; with 0 the panel is shown wherever the window manager
+// puts it, which is what happens when no monitor could be found at all.
 //
 // Nothing is asked about how the panel should be dismissed, because there is
 // nothing to ask: it stays until the title bar's close button or a tray click

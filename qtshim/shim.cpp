@@ -151,9 +151,11 @@ public:
     // the only reason the position gets reported at all.
     void dismiss();
 
-    // place is called between construction and show, when the layout has run but
-    // the window is not yet on screen.
-    void place(bool haveAt, int x, int y);
+    // attach binds the window's identity and callback. Construction happens in
+    // nimbus_qt_forecast_size, before Go has decided where the panel goes and
+    // therefore before it has an id to give; show hands both over.
+    void attach(unsigned long long id,
+                void (*event)(unsigned long long, long long, long long, long long));
 
 protected:
     void mousePressEvent(QMouseEvent *) override;
@@ -180,6 +182,12 @@ private:
 };
 
 Panel *panel = nullptr;
+
+// The panel built but not yet shown. nimbus_qt_forecast_size creates it so Go can
+// measure it and decide the position; nimbus_qt_forecast_show hands it an id and
+// puts it up. It is deleted if a later begin abandons it, so a build that never
+// reaches show leaks nothing.
+Panel *pending = nullptr;
 
 Panel::Panel(const PanelSpec &s, unsigned long long id,
              void (*event)(unsigned long long, long long, long long, long long))
@@ -374,59 +382,10 @@ void Panel::dismiss() {
     close();
 }
 
-// place puts the panel where the user last dragged it, or at the work-area corner
-// nearest the pointer.
-//
-// The order matters: a content-hugging layout has no size until the layout has
-// run, so both placements come after adjustSize. The remembered position is
-// honoured only if some screen still contains it - a display that was unplugged
-// or a rearranged desktop can leave a position that was legitimate when it was
-// written with the whole panel off screen, and a panel whose close button is off
-// screen cannot be closed from the window at all.
-void Panel::place(bool haveAt, int x, int y) {
-    adjustSize();
-    const QSize sz = size();
-
-    if (haveAt) {
-        if (QScreen *s = QGuiApplication::screenAt(QPoint(x, y))) {
-            const QRect area = s->availableGeometry();
-            // The lower bounds are applied last on purpose. When the panel is
-            // larger than the work area the upper bound comes out below the lower
-            // one, and the top-left corner is then the only answer worth having:
-            // the header row and the first days stay readable.
-            if (x + sz.width() > area.right() + 1) {
-                x = area.right() + 1 - sz.width();
-            }
-            if (y + sz.height() > area.bottom() + 1) {
-                y = area.bottom() + 1 - sz.height();
-            }
-            move(qMax(x, area.left()), qMax(y, area.top()));
-            return;
-        }
-    }
-
-    const QPoint p = QCursor::pos();
-    QScreen *s = QGuiApplication::screenAt(p);
-    if (!s) {
-        s = QGuiApplication::primaryScreen();
-    }
-    if (!s) {
-        return;
-    }
-    // The corner on the same side as the pointer, so the panel opens towards the
-    // middle of the screen rather than off its edge. The work area rather than the
-    // monitor geometry: the difference is exactly the desktop panels, and ignoring
-    // it puts the forecast underneath them.
-    const QRect area = s->availableGeometry();
-    int px = area.left() + m_.panelMargin;
-    if (p.x() > area.left() + area.width() / 2) {
-        px = area.right() + 1 - sz.width() - m_.panelMargin;
-    }
-    int py = area.top() + m_.panelMargin;
-    if (p.y() > area.top() + area.height() / 2) {
-        py = area.bottom() + 1 - sz.height() - m_.panelMargin;
-    }
-    move(qMax(px, area.left()), qMax(py, area.top()));
+void Panel::attach(unsigned long long id,
+                   void (*event)(unsigned long long, long long, long long, long long)) {
+    id_ = id;
+    event_ = event;
 }
 
 // ---------------------------------------------------------------------------
@@ -741,6 +700,12 @@ void nimbus_qt_forecast_begin(const char *title, int width, int symbol_pt,
                               int row_gap_y, int col_gap_x, int page_pad,
                               int page_pad_top, int thead_pt, int cell_pt,
                               int rule_px, int hairline_px, int panel_margin) {
+    // A panel built by a previous call that never reached show: dropping it here
+    // is what keeps the next build from inheriting it.
+    if (pending) {
+        delete pending;
+        pending = nullptr;
+    }
     spec = PanelSpec();
     spec.title = utf8(title);
     spec.metrics.width = width;
@@ -774,6 +739,64 @@ void nimbus_qt_forecast_row(const char *day, const char *symbol, const char *tem
     spec.days.append(d);
 }
 
+int nimbus_qt_forecast_size(int *w, int *h) {
+    if (!app || panel) {
+        return 0;
+    }
+    if (pending) {
+        delete pending;
+        pending = nullptr;
+    }
+    // The layout has to run before the size means anything: a content-hugging
+    // table has no height until its rows have been laid out.
+    pending = new Panel(spec, 0, nullptr);
+    pending->adjustSize();
+    const QSize sz = pending->size();
+    if (w) {
+        *w = sz.width();
+    }
+    if (h) {
+        *h = sz.height();
+    }
+    spec = PanelSpec();
+    return 1;
+}
+
+int nimbus_qt_pointer(int *x, int *y) {
+    if (!app) {
+        return 0;
+    }
+    const QPoint p = QCursor::pos();
+    if (x) {
+        *x = p.x();
+    }
+    if (y) {
+        *y = p.y();
+    }
+    return 1;
+}
+
+int nimbus_qt_monitor_at(int x, int y, int *out) {
+    if (!app || !out) {
+        return 0;
+    }
+    QScreen *s = QGuiApplication::screenAt(QPoint(x, y));
+    if (!s) {
+        return 0;
+    }
+    const QRect geom = s->geometry();
+    const QRect work = s->availableGeometry();
+    out[0] = geom.x();
+    out[1] = geom.y();
+    out[2] = geom.width();
+    out[3] = geom.height();
+    out[4] = work.x();
+    out[5] = work.y();
+    out[6] = work.width();
+    out[7] = work.height();
+    return 1;
+}
+
 void nimbus_qt_forecast_show(unsigned long long id, int have_at, int x, int y,
                              void (*event)(unsigned long long, long long, long long, long long)) {
     if (!app) {
@@ -784,12 +807,26 @@ void nimbus_qt_forecast_show(unsigned long long id, int have_at, int x, int y,
         // caller's bookkeeping honest: no second panel and no second close.
         panel->raise();
         panel->activateWindow();
+        if (pending) {
+            delete pending;
+            pending = nullptr;
+        }
         spec = PanelSpec();
         return;
     }
-    Panel *p = new Panel(spec, id, event);
+    Panel *p = pending;
+    pending = nullptr;
+    if (!p) {
+        // show without a size: the caller skipped the measuring step, so build
+        // here rather than refuse to open a panel.
+        p = new Panel(spec, 0, nullptr);
+        p->adjustSize();
+    }
+    p->attach(id, event);
+    if (have_at != 0) {
+        p->move(x, y);
+    }
     panel = p;
-    p->place(have_at != 0, x, y);
     p->show();
     p->raise();
     p->activateWindow();

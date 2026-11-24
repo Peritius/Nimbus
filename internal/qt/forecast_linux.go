@@ -193,10 +193,62 @@ func buildPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
 			weather.Precip(d, l))
 	}
 
-	var have, x, y int32
+	placePanel(id, req)
+}
+
+// placePanel measures the panel, decides where it goes and shows it.
+//
+// The position is decided here rather than in C++ so that all three backends
+// share one answer - panelspec.Origin - including the rule that a remembered
+// position is honoured only if a monitor still contains it, and the difference
+// between monitor geometry and the work area.
+//
+// The order is forced: a content-hugging layout has no size until it has run,
+// and Origin needs the size to clamp against the work area. So size first, then
+// the pointer and the monitor rectangles, then the position.
+//
+// Qt thread only.
+func placePanel(id uint64, req gui.Forecast) {
+	var w, h int32
+	if qtPanelSize(&w, &h) == 0 {
+		return
+	}
+
+	var want *panelspec.Point
 	if req.At != nil {
-		have, x, y = 1, int32(req.At.X), int32(req.At.Y)
+		want = &panelspec.Point{X: req.At.X, Y: req.At.Y}
+	}
+	var pointer *panelspec.Point
+	var px, py int32
+	if qtPointer(&px, &py) != 0 {
+		pointer = &panelspec.Point{X: int(px), Y: int(py)}
+	}
+
+	var have, x, y int32
+	if p, ok := panelspec.Origin(
+		panelspec.Size{W: int(w), H: int(h)},
+		want, pointer, panelspec.PanelMargin, monitorAt,
+	); ok {
+		have, x, y = 1, int32(p.X), int32(p.Y)
 	}
 	qtPanelShow(id, have, x, y, eventTramp)
 	panelUp = true
+}
+
+// monitorAt is the Qt half of panelspec.MonitorAt: the monitor under a point,
+// with its geometry and its work area, in the same global coordinates
+// nimbus_qt_pointer reports.
+//
+// A point off every screen answers false here rather than the nearest monitor,
+// which is what tells panelspec.Origin that a remembered position is on a
+// display that is no longer attached.
+func monitorAt(x, y int) (panelspec.Monitor, bool) {
+	var out [8]int32
+	if qtMonitorAt(int32(x), int32(y), &out[0]) == 0 {
+		return panelspec.Monitor{}, false
+	}
+	return panelspec.Monitor{
+		Geometry: panelspec.Rect{X: int(out[0]), Y: int(out[1]), W: int(out[2]), H: int(out[3])},
+		Work:     panelspec.Rect{X: int(out[4]), Y: int(out[5]), W: int(out[6]), H: int(out[7])},
+	}, true
 }

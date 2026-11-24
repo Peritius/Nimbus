@@ -522,130 +522,40 @@ func symbolWidget(code, pt, scale int, col color.NRGBA) uintptr {
 // to move. Both placements need that real size, so both come after ShowContent.
 func placePanel(win gtk.Window, content uintptr, at gtk.Rect, want *gui.Point) {
 	win.ShowContent(content)
-	if x, y, ok := panelOrigin(win, at, want); ok {
-		win.Move(x, y)
+	w, h := win.Size()
+
+	var remembered *panelspec.Point
+	if want != nil {
+		remembered = &panelspec.Point{X: want.X, Y: want.Y}
+	}
+	var pointer *panelspec.Point
+	if at.W > 0 && at.H > 0 {
+		pointer = &panelspec.Point{X: at.X, Y: at.Y}
+	}
+
+	if p, ok := panelspec.Origin(panelspec.Size{W: w, H: h}, remembered, pointer, panelspec.PanelMargin, monitorAt); ok {
+		win.Move(p.X, p.Y)
 	}
 	win.Show()
 }
 
-// panelOrigin decides the top-left corner: the remembered position when it is
-// still on a monitor, otherwise the corner nearest the click. A false return
-// means leave the window wherever the window manager put it, which is all that
-// can be done when neither position is usable - on Wayland, for instance, where
-// a client sees no global coordinates at all.
-//
-// It reads the window size, so it must be called after ShowContent.
-func panelOrigin(win gtk.Window, at gtk.Rect, want *gui.Point) (int, int, bool) {
-	w, h := win.Size()
-
-	if want != nil {
-		if area, ok := rememberedArea(want.X, want.Y); ok {
-			x, y := clampToArea(want.X, want.Y, w, h, area)
-			return x, y, true
-		}
-		// Worth a line: the panel is about to ignore a position the user chose
-		// by dragging it, and the reason is invisible from the outside.
-		log.Printf("forecast: remembered position %d,%d is on no current monitor, using the corner nearest the pointer", want.X, want.Y)
-	}
-
-	if at.W <= 0 || at.H <= 0 {
-		return 0, 0, false
-	}
-	area, ok := gtk.WorkAreaAt(at.X, at.Y)
-	if !ok {
-		return 0, 0, false
-	}
-	x, y := corner(at.X, at.Y, w, h, area)
-	return x, y, true
-}
-
-// rememberedArea answers the two questions a remembered position raises, in the
-// order they have to be asked: is that point still on a monitor at all, and if it
-// is, which usable rectangle should the panel be clamped into. False means no
-// monitor contains it - the display it was saved on is gone, or the screens were
-// rearranged - and the caller falls back to the pointer corner.
-//
-// Containment is tested against monitor GEOMETRY and clamping done against the
-// WORK AREA, and the two being different rectangles is the point. Testing
-// containment against the work area is what made the backends disagree: Win32
-// asks MonitorFromRect, which is geometry with the taskbar included, so a panel
-// dropped with its top-left corner over a dock or a top panel was clamped back
-// into view on Windows and silently forgotten here.
+// monitorAt is the GTK half of panelspec.MonitorAt: the monitor under a point,
+// with its geometry and its work area. GDK answers the NEAREST monitor for a
+// point that is off every screen, which is why panelspec.Origin tests
+// containment itself, against Geometry rather than Work.
 //
 // Must be called on the GTK thread - both calls reach into GDK.
-func rememberedArea(x, y int) (gtk.Rect, bool) {
-	mon, ok := gtk.GeometryAt(x, y)
-	if !ok || !inside(mon, x, y) {
-		return gtk.Rect{}, false
+func monitorAt(x, y int) (panelspec.Monitor, bool) {
+	geom, ok := gtk.GeometryAt(x, y)
+	if !ok {
+		return panelspec.Monitor{}, false
 	}
-	return gtk.WorkAreaAt(x, y)
-}
-
-// inside reports whether a point lies in a rectangle.
-//
-// It exists because gtk.GeometryAt cannot answer "no monitor here":
-// gdk_display_get_monitor_at_point falls back to the NEAREST monitor when the
-// point is off every screen, so a position remembered on a monitor that has
-// since been unplugged comes back as a perfectly valid rectangle belonging to
-// some other monitor. Testing the point against the rectangle we were given is
-// what turns that into the "no monitor contains it" answer the caller needs.
-func inside(r gtk.Rect, x, y int) bool {
-	return x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H
-}
-
-// clampToArea slides a remembered origin until the whole panel is inside the
-// work area. The area is not necessarily the one the position was saved on: a
-// resolution change, a dock appearing or a monitor being rearranged can all
-// leave a position that was legitimate when it was written with most of the
-// panel hanging off an edge, and a panel whose title bar is off-screen cannot be
-// closed from the window at all - the close button on it is one of only two ways
-// out.
-//
-// The lower bounds are applied last on purpose. When the panel is larger than
-// the work area - a small screen with a large font scale - the upper bound comes
-// out below the lower one, and the top-left corner is then the only answer worth
-// having: the header row and the first days stay readable, whereas honouring the
-// bottom edge would push exactly those off the top.
-func clampToArea(x, y, w, h int, area gtk.Rect) (int, int) {
-	if x+w > area.X+area.W {
-		x = area.X + area.W - w
+	work, ok := gtk.WorkAreaAt(x, y)
+	if !ok {
+		return panelspec.Monitor{}, false
 	}
-	if y+h > area.Y+area.H {
-		y = area.Y + area.H - h
-	}
-	if x < area.X {
-		x = area.X
-	}
-	if y < area.Y {
-		y = area.Y
-	}
-	return x, y
-}
-
-// corner picks the work-area corner on the same side as the pointer, so the
-// panel opens towards the middle of the screen rather than off its edge. The
-// work area is deliberately not the monitor geometry: the difference is exactly
-// the desktop panels, and ignoring it puts the forecast underneath them.
-func corner(px, py, w, h int, area gtk.Rect) (int, int) {
-	x := area.X + panelspec.PanelMargin
-	if px > area.X+area.W/2 {
-		x = area.X + area.W - w - panelspec.PanelMargin
-	}
-	y := area.Y + panelspec.PanelMargin
-	if py > area.Y+area.H/2 {
-		y = area.Y + area.H - h - panelspec.PanelMargin
-	}
-	// Clamped to the work area's own origin, which is what forecast_windows.go's
-	// panelCorner does and this did not. A panel wider or taller than the work area
-	// - a small screen, or a text-scaling factor that grows the table - otherwise
-	// gets a negative origin from the arithmetic above and opens with its header row
-	// and first days off the top or left edge, where nothing clamps it afterwards.
-	// Showing the top-left corner of an oversized panel is the lesser evil.
-	if x < area.X {
-		x = area.X
-	}
-	if y < area.Y {
-		y = area.Y
-	}
-	return x, y
+	return panelspec.Monitor{
+		Geometry: panelspec.Rect{X: geom.X, Y: geom.Y, W: geom.W, H: geom.H},
+		Work:     panelspec.Rect{X: work.X, Y: work.Y, W: work.W, H: work.H},
+	}, true
 }

@@ -609,10 +609,10 @@ func (p *panel) frame() (w, h int32) {
 // caption eats the top of the table, because the client area then comes out
 // shorter than the buffer by exactly the caption's height.
 //
-// EVERY placement decision has to use this and not p.w/p.h: panelCorner and
-// clampToWork both reason about the window's edges against the work area, and
-// SetWindowPos is given a window rect. build's shrink-to-fit has to account for
-// it too - see build.
+// EVERY placement decision has to use this and not p.w/p.h: panelspec.Origin
+// reasons about the window's edges against the work area, and SetWindowPos is
+// given a window rect. build's shrink-to-fit has to account for it too - see
+// build.
 //
 // Everything this file remembers as "the position" is the FRAME's top-left, which
 // is what GetWindowRect answers and therefore what reportMove hands back: saved
@@ -636,100 +636,57 @@ func pointerAnchor() (win.POINT, bool) {
 	return pt, true
 }
 
-// pointerWork is the WORK AREA of the monitor under a sampled pointer.
+// monitorAt is the Win32 half of panelspec.MonitorAt: the monitor under a point,
+// with both the geometry and the work area.
 //
-// rcWork, not rcMonitor. The difference is exactly the taskbar, and ignoring it
-// puts the panel underneath it - the same lesson forecast_linux.go records
-// about desktop panels.
-//
-// It is read here, when the window is about to be built, rather than alongside
-// the pointer: the fetch in between can take ten seconds, and a monitor can be
-// plugged in or a taskbar moved in that time.
-func pointerWork(pt win.POINT) (win.RECT, bool) {
-	return workAreaAt(pt, win.MONITOR_DEFAULTTONEAREST)
-}
-
-// rememberedWork is the work area of the monitor that CONTAINS a remembered
-// position, and false when no monitor does.
-//
-// MONITOR_DEFAULTTONULL, not TONEAREST, and the difference is the whole point:
-// the position was saved on a desktop that may since have lost a display, and
-// the nearest monitor to a point on a monitor that no longer exists is a
-// perfectly reachable answer that would drag the panel to a corner of a screen
-// the user never put it on. A null answer is how the caller learns to fall back
-// to the pointer instead.
-func rememberedWork(pt win.POINT) (win.RECT, bool) {
-	return workAreaAt(pt, win.MONITOR_DEFAULTTONULL)
-}
-
-func workAreaAt(pt win.POINT, flags uint32) (win.RECT, bool) {
-	rc := win.RECT{Left: pt.X, Top: pt.Y, Right: pt.X + 1, Bottom: pt.Y + 1}
-	mon := monitorFromRect(&rc, flags)
+// MONITOR_DEFAULTTONEAREST is deliberate even for a remembered position. The
+// nearest monitor to a point on a display that is no longer attached is a
+// perfectly reachable answer, and asking for it here would be the bug - but
+// panelspec.Origin tests containment against Geometry itself, so a position that
+// is off every screen is rejected there rather than silently moved to the
+// neighbouring monitor.
+func monitorAt(x, y int) (panelspec.Monitor, bool) {
+	rc := win.RECT{
+		Left:   int32(x),
+		Top:    int32(y),
+		Right:  int32(x) + 1,
+		Bottom: int32(y) + 1,
+	}
+	mon := monitorFromRect(&rc, win.MONITOR_DEFAULTTONEAREST)
 	if mon == 0 {
-		return win.RECT{}, false
+		return panelspec.Monitor{}, false
 	}
 	var mi win.MONITORINFO
 	mi.CbSize = uint32(unsafe.Sizeof(mi))
 	if !win.GetMonitorInfo(mon, &mi) {
-		return win.RECT{}, false
+		return panelspec.Monitor{}, false
 	}
-	return mi.RcWork, true
+	return panelspec.Monitor{
+		Geometry: rectOf(mi.RcMonitor),
+		Work:     rectOf(mi.RcWork),
+	}, true
 }
 
-// panelCorner picks the work-area corner on the same side as the pointer, so
-// the panel opens towards the middle of the screen rather than off its edge.
-// Identical arithmetic to forecast_linux.go's corner(), with W/H swapped for
-// Right-Left and Bottom-Top.
-func panelCorner(px, py, w, h, margin int32, area win.RECT) (int32, int32) {
-	aw := area.Right - area.Left
-	ah := area.Bottom - area.Top
-
-	x := area.Left + margin
-	if px > area.Left+aw/2 {
-		x = area.Right - w - margin
+// rectOf converts a Win32 RECT, which carries edges, to the width-and-height
+// rectangle panelspec works in. The conversion lives at the boundary because the
+// shared arithmetic has to be the same on all three platforms.
+func rectOf(rc win.RECT) panelspec.Rect {
+	return panelspec.Rect{
+		X: int(rc.Left),
+		Y: int(rc.Top),
+		W: int(rc.Right - rc.Left),
+		H: int(rc.Bottom - rc.Top),
 	}
-	y := area.Top + margin
-	if py > area.Top+ah/2 {
-		y = area.Bottom - h - margin
-	}
-	// A panel that has been shrunk as far as it will go can still be larger
-	// than the work area on a very small screen. Prefer showing its top-left.
-	if x < area.Left {
-		x = area.Left
-	}
-	if y < area.Top {
-		y = area.Top
-	}
-	return x, y
 }
 
-// clampToWork nudges a remembered position until the whole panel is inside the
-// work area, and answers where the panel should go.
-//
-// The right and bottom edges are pulled in first and the left and top second, so
-// that a panel too big for the work area - a remembered position carried onto a
-// far smaller screen, after the shrink-to-fit in build has already done what it
-// can - shows its top-left corner rather than its bottom-right. panelCorner
-// makes the same choice for the same reason.
-//
-// The caller must pass the size the panel WILL be, which is only known after
-// build: the shrink-to-fit retries can lower the effective DPI and with it every
-// dimension, and clamping against the first attempt's size would leave a panel
-// pushed further from the edge than it needs to be.
-func clampToWork(x, y, w, h int32, area win.RECT) (int32, int32) {
-	if r := area.Right - w; x > r {
-		x = r
+// workRectOf converts back, for the shrink-to-fit in build.
+func workRectOf(r panelspec.Rect) win.RECT {
+	return win.RECT{
+		Left:   int32(r.X),
+		Top:    int32(r.Y),
+		Right:  int32(r.X + r.W),
+		Bottom: int32(r.Y + r.H),
 	}
-	if b := area.Bottom - h; y > b {
-		y = b
-	}
-	if x < area.Left {
-		x = area.Left
-	}
-	if y < area.Top {
-		y = area.Top
-	}
-	return x, y
 }
 
 // ---------------------------------------------------------------------------
@@ -939,20 +896,23 @@ func (p *panel) run(at win.POINT, haveAt bool) {
 	// a different monitor from the one the pointer is on, and fitting to the
 	// pointer's screen and then placing the window on a smaller one is how a
 	// panel ends up hanging off an edge.
-	work, haveWork := win.RECT{}, false
-	remembered := win.POINT{}
-	haveRemembered := false
+	//
+	// The two anchors are kept as pointers for panelspec: nil means "not known",
+	// which is a different answer from a position at 0,0.
+	var remembered *panelspec.Point
 	if p.req.At != nil {
-		remembered = win.POINT{X: int32(p.req.At.X), Y: int32(p.req.At.Y)}
-		work, haveRemembered = rememberedWork(remembered)
-		haveWork = haveRemembered
-		if !haveRemembered {
+		remembered = &panelspec.Point{X: p.req.At.X, Y: p.req.At.Y}
+		if _, ok := panelspec.WorkArea(remembered, nil, monitorAt); !ok {
 			log.Print("forecast: the remembered position is on no current monitor; anchoring at the pointer instead")
 		}
 	}
-	if !haveWork && haveAt {
-		work, haveWork = pointerWork(at)
+	var pointer *panelspec.Point
+	if haveAt {
+		pointer = &panelspec.Point{X: int(at.X), Y: int(at.Y)}
 	}
+
+	area, haveWork := panelspec.WorkArea(remembered, pointer, monitorAt)
+	work := workRectOf(area)
 
 	if !p.build(work, haveWork) {
 		// DestroyWindow first: its WM_NCDESTROY is what frees the GDI objects,
@@ -966,17 +926,20 @@ func (p *panel) run(at win.POINT, haveAt bool) {
 	// The WINDOW's size, not the image's: p.x and p.y are the window's top-left
 	// corner - what SetWindowPos is given and what GetWindowRect answers - so the
 	// size weighed against the work area has to be the window's too.
+	//
+	// The size is read after build, not before: the shrink-to-fit retries can
+	// lower the effective DPI and with it every dimension, and placing against
+	// the first attempt's size would leave the panel further from the edge than
+	// it needs to be.
 	winW, winH := p.windowSize()
-
 	p.x, p.y = 0, 0
-	switch {
-	case haveRemembered:
-		// No edge margin here, unlike the corner anchor: the user put the panel
-		// exactly there, and moving it by panelEdgeGap would be the program
-		// second-guessing a position it was asked to reproduce.
-		p.x, p.y = clampToWork(remembered.X, remembered.Y, winW, winH, work)
-	case haveWork:
-		p.x, p.y = panelCorner(at.X, at.Y, winW, winH, scaleDPI(panelEdgeGap, p.dpi), work)
+	if pos, ok := panelspec.Origin(
+		panelspec.Size{W: int(winW), H: int(winH)},
+		remembered, pointer,
+		int(scaleDPI(panelEdgeGap, p.dpi)),
+		monitorAt,
+	); ok {
+		p.x, p.y = int32(pos.X), int32(pos.Y)
 	}
 
 	if !p.show() {
