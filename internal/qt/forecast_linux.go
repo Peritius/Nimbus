@@ -4,22 +4,25 @@ package qt
 
 import (
 	"log"
-	"time"
 
 	"github.com/Peritius/Nimbus/internal/fonts"
 	"github.com/Peritius/Nimbus/internal/gui"
 	"github.com/Peritius/Nimbus/internal/i18n"
+	"github.com/Peritius/Nimbus/internal/panelctl"
 	"github.com/Peritius/Nimbus/internal/panelspec"
 	"github.com/Peritius/Nimbus/internal/weather"
 )
 
 // The 7-day forecast panel, Qt edition.
 //
-// What is in THIS file is the part that is the same on every backend: fetch off
-// the loop, format the columns, decide whether the click was an opening one or a
-// closing one, and remember where the panel was left. The window itself - the
-// table, the drag, the placement - is in qtshim/shim.cpp, because that is the
-// half that has to be written in C++.
+// This file is the rendering half: format the columns, measure the panel, decide
+// where it goes, and answer panelctl's four questions - is it up, show it,
+// update it, close it. The life cycle itself (toggle, wait for the first fetch,
+// fallback to a direct request, subscribe to weather.UpdateCh) lives in
+// internal/panelctl, the same as for GTK.
+//
+// The window itself - the table, the drag, the callbacks - is in qtshim/shim.cpp,
+// because that is the half that has to be written in C++.
 //
 // The division is not arbitrary. Everything that could be decided in Go IS
 // decided in Go: the strings come from internal/i18n, the numbers from
@@ -37,77 +40,73 @@ const appName = "Nimbus"
 var colAlign = [...]int32{alignStart, alignCenter, alignEnd, alignEnd, alignEnd}
 
 // panelUp says a panel is on screen right now. Read and written only on the Qt
-// thread.
+// thread, like the request it was opened under: the table is formatted from
+// panelReq, which a refresh reuses.
 var (
-	panelUp      bool
-	forecastStop chan struct{}
+	panelUp   bool
+	panelReq  *gui.Forecast
+	panelLang i18n.Lang
 )
 
-// Forecast opens the panel, or closes the one that is up. It returns
-// immediately: the forecast is fetched on its own goroutine because the caller
-// is the tray's single menu-dispatch loop, and a blocking ten-second HTTP call
-// there would freeze Settings, About and Quit along with it.
-func (backend) Forecast(req gui.Forecast) {
-	// Whether the click was consumed is decided on the Qt thread, NOW, while the
-	// user's click is still fresh - not after the fetch, which can take ten
-	// seconds. A toggle that closed the panel only once the network answered
-	// would be no toggle at all.
-	consumed := make(chan bool, 1)
-	if !invoke(func() { consumed <- qtPanelClose() != 0 }) {
-		return
-	}
-
-	go func() {
-		if <-consumed {
-			return
-		}
-
-		l := i18n.ParseLang(req.Lang)
-		_, cachedDaily := weather.Cached(req.Lat, req.Lon)
-		if cachedDaily == nil {
-			log.Print("qt: no cached data, waiting for first fetch")
-			select {
-			case <-weather.UpdateCh:
-				_, cachedDaily = weather.Cached(req.Lat, req.Lon)
-			case <-time.After(5 * time.Second):
-				log.Print("qt: first fetch timed out, probing API directly")
-				_, daily, err := weather.FetchAll(req.Lat, req.Lon)
-				if err == nil && len(daily) > 0 {
-					_, cachedDaily = weather.Cached(req.Lat, req.Lon)
-				}
-			}
-			if cachedDaily == nil {
-				gui.Current().Error("Nimbus", l.NetworkError())
-				return
-			}
-		}
-
-		invoke(func() { buildPanel(cachedDaily, req, l) })
-
-		if forecastStop != nil {
-			close(forecastStop)
-			forecastStop = nil
-		}
-		stop := make(chan struct{})
-		forecastStop = stop
-		go func() {
-			for {
-				select {
-				case <-weather.UpdateCh:
-					_, cachedDaily := weather.Cached(req.Lat, req.Lon)
-					if cachedDaily != nil {
-						invoke(func() { refreshPanel(cachedDaily, req, i18n.ParseLang(req.Lang)) })
-					}
-				case <-stop:
-					return
-				}
-			}
-		}()
-	}()
+// qtPanel is this backend's panelctl.Renderer. The life cycle - toggle, cache
+// wait, fallback and the update subscription - lives in internal/panelctl; this
+// type only answers the Qt questions.
+type qtPanel struct {
+	// at is the pointer anchor for the panel that may follow. It is sampled in
+	// Up, which runs at click time, rather than after the fetch: the request in
+	// between can take up to ten seconds, by which time the pointer may be on
+	// another monitor entirely.
+	at *panelspec.Point
 }
 
-// buildPanel hands the shim a finished table and the callback the window answers
-// through. Qt thread only.
+// Up reports whether a panel is on screen right now, and captures the pointer
+// anchor for the panel that may follow. The read happens on the Qt thread
+// because the cursor is toolkit state.
+func (p *qtPanel) Up() bool {
+	var up bool
+	if !invoke(func() {
+		if panelUp {
+			up = true
+			return
+		}
+		var x, y int32
+		if qtPointer(&x, &y) != 0 {
+			p.at = &panelspec.Point{X: int(x), Y: int(y)}
+		}
+	}) {
+		// The Qt loop is unreachable: there is no panel and no anchor either.
+		return false
+	}
+	return up
+}
+
+// Show builds the panel. The remembered position and the anchor are both in the
+// request and the anchor; buildPanel decides between them through
+// panelspec.Origin, shared with the other two backends.
+func (p *qtPanel) Show(s panelctl.Spec) {
+	l := i18n.ParseLang(s.Req.Lang)
+	invoke(func() { buildPanel(s.Rows, s.Req, l, p.at) })
+}
+
+// Update replaces the table of the open panel in place. The window is not
+// rebuilt: that is what used to make the panel flicker and jump.
+func (p *qtPanel) Update(rows []weather.DailyForecast) {
+	invoke(func() { refreshPanel(rows) })
+}
+
+// Close dismisses the panel through its own closer, so a position the user
+// dragged to is still reported.
+func (p *qtPanel) Close() {
+	invoke(func() { qtPanelClose() })
+}
+
+// Forecast opens the panel, or closes the one that is up. It returns
+// immediately: the fetch and the update subscription are panelctl's business,
+// and the caller is the tray's single menu-dispatch loop.
+func (backend) Forecast(req gui.Forecast) {
+	panelctl.Open(&qtPanel{}, req)
+}
+
 // applyTheme hands the theme option to Qt before a window is built. A build
 // against Qt older than 6.8 cannot honour it and says so through canTheme; the
 // settings window then offers no switch at all, so the only value that reaches
@@ -131,18 +130,20 @@ func canTheme() bool { return qtCanTheme() != 0 }
 // back to a remembered position on every refresh. The table is rebuilt inside
 // the same widget, so the window keeps its identity, position and callbacks.
 // Qt thread only.
-func refreshPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
-	if !panelUp {
+func refreshPanel(data []weather.DailyForecast) {
+	if !panelUp || panelReq == nil {
 		return
 	}
-	fillPanel(data, req, l)
+	fillPanel(data, *panelReq, panelLang)
 	if qtPanelUpdate() == 0 {
 		log.Print("qt: the forecast update found no panel; treating it as closed")
 		panelUp = false
 	}
 }
 
-func buildPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
+// buildPanel hands the shim a finished table and the callback the window answers
+// through, then measures and places it. Qt thread only.
+func buildPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang, at *panelspec.Point) {
 	if panelUp {
 		// Two clicks inside one fetch: the first had not drawn anything yet when
 		// the second decided nothing was open, so both went on to fetch and both
@@ -178,8 +179,10 @@ func buildPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
 		},
 	})
 
+	panelReq = &req
+	panelLang = l
 	fillPanel(data, req, l)
-	placePanel(id, req)
+	placePanel(id, req, at)
 }
 
 // fillPanel hands the shim a finished table. Qt thread only.
@@ -216,10 +219,16 @@ func fillPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
 //
 // The order is forced: a content-hugging layout has no size until it has run,
 // and Origin needs the size to clamp against the work area. So size first, then
-// the pointer and the monitor rectangles, then the position.
+// the anchor and the monitor rectangles, then the position.
+//
+// at is the anchor sampled when the tray click arrived, not now: the fetch in
+// between may have taken ten seconds, and the pointer is not where the user
+// clicked any more. It is still sampled even when the request carries a
+// remembered position, because At is honoured only if a monitor still contains
+// it.
 //
 // Qt thread only.
-func placePanel(id uint64, req gui.Forecast) {
+func placePanel(id uint64, req gui.Forecast, at *panelspec.Point) {
 	var w, h int32
 	if qtPanelSize(&w, &h) == 0 {
 		return
@@ -229,16 +238,11 @@ func placePanel(id uint64, req gui.Forecast) {
 	if req.At != nil {
 		want = &panelspec.Point{X: req.At.X, Y: req.At.Y}
 	}
-	var pointer *panelspec.Point
-	var px, py int32
-	if qtPointer(&px, &py) != 0 {
-		pointer = &panelspec.Point{X: int(px), Y: int(py)}
-	}
 
 	var have, x, y int32
 	if p, ok := panelspec.Origin(
 		panelspec.Size{W: int(w), H: int(h)},
-		want, pointer, panelspec.PanelMargin, monitorAt,
+		want, at, panelspec.PanelMargin, monitorAt,
 	); ok {
 		have, x, y = 1, int32(p.X), int32(p.Y)
 	}

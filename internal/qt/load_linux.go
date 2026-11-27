@@ -62,7 +62,7 @@ var (
 	qtRun      func()
 	qtQuit     func()
 	qtInvoke   func(uintptr, uint64)
-	qtAbout    func(string, string, string)
+	qtAbout    func(string, string, string, unsafe.Pointer, int32)
 	qtError    func(string, string)
 	qtFont     func(unsafe.Pointer, int32)
 	qtIcon     func(unsafe.Pointer, int32)

@@ -70,12 +70,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"github.com/Peritius/Nimbus/internal/fonts"
 	"github.com/Peritius/Nimbus/internal/gui"
 	"github.com/Peritius/Nimbus/internal/i18n"
+	"github.com/Peritius/Nimbus/internal/panelctl"
 	"github.com/Peritius/Nimbus/internal/panelspec"
 	"github.com/Peritius/Nimbus/internal/weather"
 	"github.com/lxn/win"
@@ -309,55 +309,83 @@ func refRGB(c uint32) (r, g, b uint8) {
 // Entry points
 // ---------------------------------------------------------------------------
 
-// showForecast opens the forecast panel. It returns immediately.
-//
-// The fetch runs on its own goroutine because the caller is the tray's single
-// menu-dispatch loop, and a blocking ten-second HTTP call there would freeze
-// Settings, About and Quit along with it.
-func showForecast(req gui.Forecast) {
-	// The pointer is sampled NOW, while the user's click is still fresh, rather
-	// than when the window is finally built: the fetch in between can take up
-	// to ten seconds, by which time the pointer may be on another monitor
-	// entirely. GetCursorPos has no thread affinity, so reading it here costs
-	// nothing.
+// winPanel is this backend's panelctl.Renderer. The life cycle - toggle, cache
+// wait, fallback and the update subscription - lives in internal/panelctl; this
+// type only answers the Win32 questions.
+type winPanel struct {
+	// at is the pointer anchor for the panel that may follow. It is sampled in
+	// Up, which runs at click time, rather than after the fetch: the request in
+	// between can take up to ten seconds, by which time the pointer may be on
+	// another monitor entirely. GetCursorPos has no thread affinity, so reading
+	// it here costs nothing.
 	//
-	// It is sampled even when req.At says where the panel goes, because At is
-	// only honoured if a monitor still contains it: the pointer is the fallback
-	// for the display that was unplugged since the position was remembered.
-	at, haveAt := pointerAnchor()
+	// It is sampled even when the request carries a remembered position, because
+	// At is only honoured if a monitor still contains it: the pointer is the
+	// fallback for the display that was unplugged since the position was saved.
+	at     win.POINT
+	haveAt bool
+}
 
-	go func() {
-		l := i18n.ParseLang(req.Lang)
+// Up reports whether a panel is on screen right now, and captures the pointer
+// anchor for the panel that may follow.
+//
+// panelBusy rather than panelHWND: the window is claimed before it is created,
+// and a click that lands while it is being built is still a click on a panel
+// that is about to be there. That is the same answer closeOpenPanel gave.
+func (p *winPanel) Up() bool {
+	p.at, p.haveAt = pointerAnchor()
+	panelMu.Lock()
+	defer panelMu.Unlock()
+	return panelBusy
+}
 
-		if closeOpenPanel() {
-			return
-		}
+// Show builds the panel and returns once the window is up.
+//
+// It waits for the window rather than starting it and walking away, because the
+// caller marks the panel open as soon as Show returns and may call Update at
+// once: an update delivered to a window that does not exist yet would be posted
+// into nothing. run signals on every way out, so a panel that failed to build
+// cannot leave this blocked.
+func (p *winPanel) Show(s panelctl.Spec) {
+	l := i18n.ParseLang(s.Req.Lang)
+	pnl := newPanel(s.Rows, s.Req, l)
 
-		_, cachedDaily := weather.Cached(req.Lat, req.Lon)
-		if cachedDaily == nil {
-			log.Print("forecast: no cached data, waiting for first fetch")
-			select {
-			case <-weather.UpdateCh:
-				_, cachedDaily = weather.Cached(req.Lat, req.Lon)
-			case <-time.After(5 * time.Second):
-				log.Print("forecast: first fetch timed out, probing API directly")
-				_, daily, err := weather.FetchAll(req.Lat, req.Lon)
-				if err == nil && len(daily) > 0 {
-					_, cachedDaily = weather.Cached(req.Lat, req.Lon)
-				}
-			}
-			if cachedDaily == nil {
-				gui.Current().Error("Nimbus", l.NetworkError())
-				return
-			}
-			if closeOpenPanel() {
-				return
-			}
-		}
+	shown := make(chan struct{})
+	var once sync.Once
+	ready := func() { once.Do(func() { close(shown) }) }
+	go pnl.run(p.at, p.haveAt, ready)
+	<-shown
+}
 
-		p := newPanel(cachedDaily, req, l)
-		go p.run(at, haveAt)
-	}()
+// Update hands the open panel a fresh table. The drawing happens on the window's
+// own thread, in the wmRefresh handler.
+func (p *winPanel) Update(rows []weather.DailyForecast) {
+	panelMu.Lock()
+	pnl := live[panelHWND]
+	panelMu.Unlock()
+	if pnl == nil {
+		return
+	}
+	pnl.update(rows)
+}
+
+// Close dismisses the panel through WM_CLOSE, the one message both dismissals
+// already go through - the caption's close button and the tray toggle - which is
+// what lets the final position be read before the window is destroyed.
+func (p *winPanel) Close() {
+	panelMu.Lock()
+	hwnd := panelHWND
+	panelMu.Unlock()
+	if hwnd != 0 {
+		win.PostMessage(hwnd, win.WM_CLOSE, 0, 0)
+	}
+}
+
+// showForecast opens the forecast panel. It returns immediately: the fetch and
+// the update subscription are panelctl's business, and the caller is the tray's
+// single menu-dispatch loop.
+func showForecast(req gui.Forecast) {
+	panelctl.Open(&winPanel{}, req)
 }
 
 // showError reports a failure with the only window that is guaranteed to work
@@ -484,7 +512,7 @@ type panel struct {
 	buf *backBuffer
 
 	// reported keeps OnMove to one call. Two WM_CLOSEs can be in flight at once -
-	// closeOpenPanel posts one per tray click, and the singleton is not released
+	// the tray toggle posts one per click, and the singleton is not released
 	// until this thread's pump has drained - and the caller writes a config file
 	// for each report it gets.
 	reported bool
@@ -505,7 +533,11 @@ type panel struct {
 	// so an ungated line there is not a log entry but a log flood.
 	paintFailed bool
 
-	refreshStop chan struct{}
+	// updateMu guards next, which panelctl's goroutine writes and the window
+	// thread takes in the wmRefresh handler. The panel itself is not shared: it
+	// is only ever touched on the thread that created it.
+	updateMu sync.Mutex
+	next     []weather.DailyForecast
 }
 
 func newPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) *panel {
@@ -727,9 +759,6 @@ func releasePanel() {
 	panelBusy = false
 	panelHWND = 0
 	panelMu.Unlock()
-	// Останавливаем автообновление.
-	// panel здесь не передаётся, поэтому идём через map через hwnd.
-	// Но проще: panel сам закроет refreshStop при завершении.
 }
 
 // raisePanel brings an already-open panel to the front. Used only when two
@@ -743,30 +772,6 @@ func raisePanel() {
 	}
 }
 
-// closeOpenPanel makes the tray icon a toggle: if the panel is up, the click
-// that would have opened it closes it instead. It reports whether it consumed
-// the click.
-//
-// The question it asks is simply whether a panel is on screen right now, and
-// that is trustworthy because the only other way out is the caption's close
-// button: a click on the tray icon can no longer dismiss the panel as a side
-// effect of taking the foreground, so a click can no longer arrive to find the
-// panel already gone.
-func closeOpenPanel() bool {
-	panelMu.Lock()
-	hwnd := panelHWND
-	busy := panelBusy
-	panelMu.Unlock()
-
-	if busy {
-		if hwnd != 0 {
-			win.PostMessage(hwnd, win.WM_CLOSE, 0, 0)
-		}
-		return true
-	}
-	return false
-}
-
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
@@ -776,7 +781,12 @@ var (
 	panelClassOK   bool
 )
 
-func (p *panel) run(at win.POINT, haveAt bool) {
+func (p *panel) run(at win.POINT, haveAt bool, ready func()) {
+	// Every way out of here signals, so Show cannot wait on a panel that failed
+	// to build. Registered first, so it runs last and only after the failure
+	// paths have finished cleaning up.
+	defer ready()
+
 	// The claim comes before the thread is locked, so a duplicate open costs
 	// nothing: a goroutine that exits while its thread is locked takes the
 	// thread down with it.
@@ -787,12 +797,6 @@ func (p *panel) run(at win.POINT, haveAt bool) {
 		return
 	}
 	defer releasePanel()
-	defer func() {
-		if p.refreshStop != nil {
-			close(p.refreshStop)
-			p.refreshStop = nil
-		}
-	}()
 
 	// MANDATORY. A window's message queue belongs to the thread that created
 	// the window. An unlocked goroutine can be rescheduled onto another OS
@@ -960,8 +964,9 @@ func (p *panel) run(at win.POINT, haveAt bool) {
 		log.Printf("forecast: could not take the foreground; the panel is up but not activated")
 	}
 
-	p.refreshStop = make(chan struct{})
-	go p.refreshLoop()
+	// The window is up, which is what Show waits for. The refresh subscription
+	// is panelctl's now, so nothing starts here.
+	ready()
 
 	var msg win.MSG
 	for {
@@ -1521,16 +1526,21 @@ func (p *panel) paint() {
 	win.SelectObject(dc, prev)
 }
 
-// refresh обновляет содержимое панели новыми данными из кеша.
+// refresh redraws the table from the rows the last update handed over.
+//
+// The rows come from panelctl, not from the cache: asking the cache here would
+// be a second opinion on what the panel should show, and the two would drift the
+// moment either side changed when it refreshes.
 func (p *panel) refresh() {
-	_, daily := weather.Cached(p.req.Lat, p.req.Lon)
-	if daily == nil {
-		log.Print("forecast: refresh called with no cached data")
+	p.updateMu.Lock()
+	data := p.next
+	p.next = nil
+	p.updateMu.Unlock()
+	if data == nil {
 		return
 	}
 
-	l := i18n.ParseLang(p.req.Lang)
-	p.rows = buildRows(daily, p.req, l)
+	p.rows = buildRows(data, p.req, i18n.ParseLang(p.req.Lang))
 	p.measure()
 
 	if p.buf != nil {
@@ -1548,16 +1558,16 @@ func (p *panel) refresh() {
 	}
 }
 
-func (p *panel) refreshLoop() {
-	for {
-		select {
-		case <-weather.UpdateCh:
-			if p.hwnd != 0 {
-				win.PostMessage(p.hwnd, wmRefresh, 0, 0)
-			}
-		case <-p.refreshStop:
-			return
-		}
+// update stores the rows and asks the window to redraw them. It runs on
+// panelctl's goroutine; the drawing happens on the window's own thread, in the
+// wmRefresh handler, because the GDI objects belong to that thread.
+func (p *panel) update(rows []weather.DailyForecast) {
+	p.updateMu.Lock()
+	p.next = rows
+	hwnd := p.hwnd
+	p.updateMu.Unlock()
+	if hwnd != 0 {
+		win.PostMessage(hwnd, wmRefresh, 0, 0)
 	}
 }
 
@@ -1745,9 +1755,9 @@ func panelWndProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 
 	case win.WM_CLOSE:
 		// BOTH dismissals funnel through here - the caption's close button and the
-		// tray's own PostMessage in closeOpenPanel - which makes it the one place
-		// the final position can be read while the window still exists. WM_DESTROY
-		// would be too late for GetWindowRect to mean anything.
+		// tray toggle's PostMessage in winPanel.Close - which makes it the one
+		// place the final position can be read while the window still exists.
+		// WM_DESTROY would be too late for GetWindowRect to mean anything.
 		//
 		// THE CAPTION'S CLOSE BUTTON LANDS HERE TOO, which is the whole reason the
 		// position survives the commonest way out of all. The chain is all

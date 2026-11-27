@@ -6,7 +6,9 @@ import (
 	"log"
 	"runtime"
 	"sync"
+	"unsafe"
 
+	"github.com/Peritius/Nimbus/internal/appicon"
 	"github.com/Peritius/Nimbus/internal/build"
 	"github.com/Peritius/Nimbus/internal/gui"
 )
@@ -20,8 +22,19 @@ func (backend) Name() string { return "qt" }
 // About and Error are the two windows small enough to live here; the forecast
 // panel and the settings form have files of their own.
 func (backend) About(theme string) {
+	// The wordmark goes across the boundary as encoded PNG rather than as an
+	// image: the shim has no PNG decoder of its own beyond QPixmap, and handing
+	// it pixels would mean naming a stride and a channel order here that Qt
+	// already knows. appicon is the one place the artwork lives, for all three
+	// backends.
+	logo := appicon.About()
 	invoke(func() {
-		qtAbout("About Nimbus", build.Subtitle, build.Line())
+		if len(logo) == 0 {
+			qtAbout("About Nimbus", build.Subtitle, build.Line(), nil, 0)
+			return
+		}
+		qtAbout("About Nimbus", build.Subtitle, build.Line(),
+			unsafe.Pointer(&logo[0]), int32(len(logo)))
 	})
 }
 

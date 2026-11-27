@@ -592,7 +592,8 @@ void nimbus_qt_invoke(void (*fn)(unsigned long long), unsigned long long id) {
     QMetaObject::invokeMethod(app, [fn, id]() { fn(id); }, Qt::QueuedConnection);
 }
 
-void nimbus_qt_about(const char *title, const char *body, const char *version) {
+void nimbus_qt_about(const char *title, const char *body, const char *version,
+                     const void *logo, int logo_len) {
     if (!app) {
         return;
     }
@@ -609,6 +610,19 @@ void nimbus_qt_about(const char *title, const char *body, const char *version) {
     QVBoxLayout *box = new QVBoxLayout(d);
     box->setContentsMargins(20, 20, 20, 20);
     box->setSpacing(12);
+
+    // The wordmark above the name, centred, the same place the GTK and Win32
+    // About boxes put it. A size that will not decode is not worth a failed
+    // About box: the text below is the whole of what the window has to say.
+    if (logo && logo_len > 0) {
+        QPixmap pm;
+        if (pm.loadFromData(static_cast<const uchar *>(logo), static_cast<uint>(logo_len))) {
+            QLabel *art = new QLabel(d);
+            art->setPixmap(pm);
+            art->setAlignment(Qt::AlignCenter);
+            box->addWidget(art);
+        }
+    }
 
     QLabel *name = new QLabel(QStringLiteral("<b style='font-size:20pt'>Nimbus</b>"), d);
     name->setAlignment(Qt::AlignCenter);

@@ -3,18 +3,15 @@
 package ui
 
 import (
-	_ "embed"
-	"github.com/Peritius/Nimbus/internal/build"
 	"image"
 	"log"
 	"strings"
 	"sync"
 
+	"github.com/Peritius/Nimbus/internal/appicon"
+	"github.com/Peritius/Nimbus/internal/build"
 	"github.com/Peritius/Nimbus/internal/gtk"
 )
-
-//go:embed about_logo.png
-var aboutLogoPNG []byte
 
 const (
 	aboutWidth = 320
@@ -109,7 +106,7 @@ func buildAbout(theme string) {
 // blits with SRCCOPY and loses the alpha channel, this keeps the logo's
 // transparency.
 func aboutLogo() *image.NRGBA {
-	logoOnce.Do(func() { logoRGBA = decodeRGBA(aboutLogoPNG) })
+	logoOnce.Do(func() { logoRGBA = decodeRGBA(appicon.About()) })
 	return logoRGBA
 }
 

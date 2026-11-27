@@ -79,7 +79,12 @@ void nimbus_qt_invoke(void (*fn)(unsigned long long), unsigned long long id);
 
 // nimbus_qt_about shows the About window. title and body are UTF-8; the shim
 // copies them, so the caller may free them on return.
-void nimbus_qt_about(const char *title, const char *body, const char *version);
+//
+// logo is the About box's wordmark, encoded as PNG, and may be NULL with len 0
+// when it is unavailable: the box then carries the text it always had. Qt copies
+// the bytes while the call runs, so the slice is only borrowed.
+void nimbus_qt_about(const char *title, const char *body, const char *version,
+                     const void *logo, int logo_len);
 
 // nimbus_qt_error shows an error dialog. Non-modal and one at a time, matching
 // what the GTK and Win32 backends do: errors arrive in bursts when a weather

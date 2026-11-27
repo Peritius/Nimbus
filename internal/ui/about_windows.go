@@ -4,8 +4,6 @@ package ui
 
 import (
 	"bytes"
-	_ "embed"
-	"github.com/Peritius/Nimbus/internal/build"
 	"image"
 	_ "image/png"
 	"log"
@@ -15,11 +13,10 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/Peritius/Nimbus/internal/appicon"
+	"github.com/Peritius/Nimbus/internal/build"
 	"github.com/lxn/win"
 )
-
-//go:embed about_logo.png
-var aboutLogoPNG []byte
 
 const (
 	aboutClassName = "NimbusAboutClass"
@@ -318,7 +315,7 @@ func aboutFont(px, weight int32) win.HFONT {
 // the form AlphaBlend wants, so the pixels go straight in.
 func initAboutLogo() {
 	aboutLogoOnce.Do(func() {
-		img, _, err := image.Decode(bytes.NewReader(aboutLogoPNG))
+		img, _, err := image.Decode(bytes.NewReader(appicon.About()))
 		if err != nil {
 			log.Printf("about: decoding the logo failed: %v", err)
 			return

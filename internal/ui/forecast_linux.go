@@ -79,9 +79,9 @@ var (
 	forecastLang    i18n.Lang
 )
 
-// closeOpenPanel makes the tray icon a toggle: if the panel is up, the click
-// that would have opened it closes it instead. It reports whether it consumed
-// the click, and must run on the GTK thread.
+// closeOpenPanel dismisses the panel if one is up, and reports whether it found
+// one. The toggle is panelctl's now; this is only the renderer's Close. Must run
+// on the GTK thread.
 func closeOpenPanel() bool {
 	if forecastWindow != 0 {
 		if forecastDismiss != nil {
