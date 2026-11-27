@@ -9,32 +9,7 @@
 
 ## Очередь
 
-План унификации UI, вариант A: одна продуктовая модель в Go, три тонких
-рендерера (GTK, Qt, Win32). Согласован 2026-11-17. Каждый шаг собирается и
-проверяется отдельно; ни один не требует править два бэкенда сразу.
-
-### P1 — паритет
-
-- [ ] **Шаг 5. `internal/settingsform` — состав формы вместо четырёх копий.**
-      Правила «какие поля, какие опции, как читать, как сохранять» написаны
-      четыре раза: `internal/ui/settings_linux.go`,
-      `internal/qt/settings_linux.go`, `internal/ui/settings_windows.go`,
-      `internal/webui/webui.go`. Модель `Field{Key, Group, Kind, Label, Value,
-      Options, Active, Action}` + `Build(cfg, lang)` + `Adopt(cfg, values,
-      action)`. В модели нет координат, размеров и типов виджетов. Образец —
-      Qt-сторона (`qtForm*`), переносится на GTK и Win32.
-      Здесь же:
-      - интервалы: один локализованный список (сейчас «5 min / 1 hour» не
-        переводятся), **дефолт 5 минут** (`config.Default()` ставит 10, которых
-        в списке нет — первое «Сохранить» молча меняет значение), тест
-        `TestIntervalIndexUnknownValue` переписать, дубли в `webui` убрать;
-      - **webui → заглушка** «поставьте nimbus-gtk или nimbus-qt» (один HTML во
-        временной папке + `xdg-open`, ~50 строк вместо 312 + три шаблона);
-      - **WM_CLASS/`StartupWMClass`**: Qt называет себя `nimbus`, GTK — по
-        basename бинаря; в `dist/*.desktop` нет `StartupWMClass`, поэтому окна
-        группируются по-разному и без иконки.
-
-### P2 — продукт и UX
+(пусто)
 
 - [ ] **Wayland: панель у края, рядом с курсором.** Сейчас `panelspec.Origin`
       отдаёт абсолютные координаты, и для X11 с XWayland это верно: `move()` там
@@ -95,6 +70,7 @@
 
 ## Готово
 
+- 2026-11-28 — шаг 5 плана A: `internal/settingsform` — общая модель формы настроек. Правила полей, опций, чтения и сохранения убраны из четырех рендереров (`internal/ui/settings_linux.go`, `internal/qt/settings_linux.go`, `internal/ui/settings_windows.go`, `internal/webui/webui.go`) и собраны в `internal/settingsform` с полным тестовым покрытием. Интервалы получили единый локализованный список, дефолт интервала переведен на 5 минут. `internal/webui` сжат до легкой заглушки (~50 строк), старые шаблоны удалены. В `dist/*.desktop` добавлен `StartupWMClass`.
 - 2026-11-27 — шаг 4 плана A: `panelctl` на Qt и Windows, About, проверка
   C-API. Оба оставшихся бэкенда отдают `Up`/`Show`/`Update`/`Close`; Win32
   `Show` ждёт создания окна, а обновление приходит через `wmRefresh` готовыми

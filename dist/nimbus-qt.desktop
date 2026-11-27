@@ -6,4 +6,5 @@ Exec=nimbus-qt
 Terminal=false
 Categories=Utility;
 StartupNotify=false
+StartupWMClass=nimbus
 Icon=nimbus-qt

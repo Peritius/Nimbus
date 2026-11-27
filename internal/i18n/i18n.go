@@ -449,6 +449,41 @@ func (l Lang) UpdateInterval() string {
 	return "Update interval"
 }
 
+// IntervalLabel is the caption of one update interval in the settings dropdown.
+// It lives here rather than beside the interval list because the list is
+// numbers and the captions are text - and the captions used to be English on
+// both languages, which made a Ukrainian window half-translated.
+func (l Lang) IntervalLabel(minutes int) string {
+	if l == UK {
+		switch minutes {
+		case 5:
+			return "5 хв"
+		case 30:
+			return "30 хв"
+		case 60:
+			return "1 година"
+		case 720:
+			return "12 годин"
+		case 1440:
+			return "24 години"
+		}
+		return fmt.Sprintf("%d хв", minutes)
+	}
+	switch minutes {
+	case 5:
+		return "5 min"
+	case 30:
+		return "30 min"
+	case 60:
+		return "1 hour"
+	case 720:
+		return "12 hours"
+	case 1440:
+		return "24 hours"
+	}
+	return fmt.Sprintf("%d min", minutes)
+}
+
 func (l Lang) FontScaleGroup() string {
 	if l == UK {
 		return "Розмір шрифту в треї"

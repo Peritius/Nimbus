@@ -52,43 +52,4 @@ func Pick(i int, options ...string) string {
 	return options[i]
 }
 
-// Interval is one entry in the update-interval dropdown.
-type Interval struct {
-	Minutes int
-	Label   string
-}
 
-// Intervals is what the dropdown offers, in the order it offers it.
-//
-// Note that Default().UpdateInterval is 10 minutes, which is NOT one of these,
-// so the dropdown cannot show it and saving silently changes the stored value to
-// five. That is inherited behaviour, pinned by a test so it stays a decision
-// rather than a surprise.
-var Intervals = []Interval{
-	{5, "5 min"},
-	{30, "30 min"},
-	{60, "1 hour"},
-	{720, "12 hours"},
-	{1440, "24 hours"},
-}
-
-// IntervalIndex is the position of a stored interval, or the first option when
-// the stored value is not one of the offered ones.
-func IntervalIndex(minutes int) int {
-	for i, iv := range Intervals {
-		if iv.Minutes == minutes {
-			return i
-		}
-	}
-	return 0
-}
-
-// IntervalLabels is the captions alone, for a dropdown that takes a list of
-// strings.
-func IntervalLabels() []string {
-	out := make([]string, len(Intervals))
-	for i, iv := range Intervals {
-		out[i] = iv.Label
-	}
-	return out
-}

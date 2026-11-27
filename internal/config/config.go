@@ -37,7 +37,7 @@ func Default() *Config {
 		Latitude:       50.4501,
 		Longitude:      30.5234,
 		CityName:       "Kyiv",
-		UpdateInterval: 10,
+		UpdateInterval: 5,
 		Units:          "celsius",
 		PressureUnit:   "hpa",
 		WindUnit:       "ms",

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Peritius/Nimbus/internal/config"
 	"github.com/Peritius/Nimbus/internal/i18n"
+	"github.com/Peritius/Nimbus/internal/settingsform"
 	"github.com/Peritius/Nimbus/internal/weather"
 	"github.com/lxn/win"
 )
@@ -332,62 +333,86 @@ func (d *setDlg) layout() {
 func (d *setDlg) createControls() {
 	y := 10
 
-	d.static(d.lang.CityLabel(), 12, y+4, 70, 20)
-	d.edit(d.cfg.CityName, 86, y, 200, 24, ID_CITY_EDIT)
-	y += 30
+	fields := settingsform.Build(d.cfg, d.lang)
 
-	d.button(d.lang.SearchBtn(), 294, y+2, 70, 24, ID_SEARCH)
-	y += 30
-	d.listBox(86, y, 278, 100, ID_CITY_LIST)
-	y += 108
-
-	d.static(d.lang.LatLabel(), 12, y+4, 70, 20)
-	d.edit(fmt.Sprintf("%.4f", d.cfg.Latitude), 86, y, 120, 24, ID_LAT_EDIT)
-	y += 30
-
-	d.static(d.lang.LonLabel(), 12, y+4, 70, 20)
-	d.edit(fmt.Sprintf("%.4f", d.cfg.Longitude), 86, y, 120, 24, ID_LON_EDIT)
-	y += 40
-
-	d.group(d.lang.TemperatureGroup(), 12, y, 150, 48)
-	d.radio("°C", 22, y+18, 60, 22, ID_TEMP_C, d.cfg.Units == "celsius", true)
-	d.radio("°F", 82, y+18, 60, 22, ID_TEMP_F, d.cfg.Units == "fahrenheit", false)
-	y += 56
-
-	d.group(d.lang.PressureGroup(), 12, y, 280, 48)
-	d.radio(d.lang.HPa(), 22, y+18, 60, 22, ID_PRES_H, d.cfg.PressureUnit == "hpa", true)
-	d.radio(d.lang.MmHg(), 90, y+18, 70, 22, ID_PRES_M, d.cfg.PressureUnit == "mmhg", false)
-	d.radio(d.lang.InHg(), 170, y+18, 110, 22, ID_PRES_I, d.cfg.PressureUnit == "inhg", false)
-	y += 56
-
-	d.group(d.lang.WindGroup(), 12, y, 180, 48)
-	d.radio(d.lang.WindMS(), 22, y+18, 60, 22, ID_WIND_MS, d.cfg.WindUnit == "ms", true)
-	d.radio(d.lang.WindKMH(), 90, y+18, 70, 22, ID_WIND_KMH, d.cfg.WindUnit == "kmh", false)
-	y += 56
-
-	d.group(d.lang.ThemeGroup(), 12, y, 280, 48)
-	d.radio(d.lang.ThemeAuto(), 22, y+18, 60, 22, ID_THEME_A, d.cfg.IconTheme == "auto", true)
-	d.radio(d.lang.ThemeDark(), 90, y+18, 60, 22, ID_THEME_D, d.cfg.IconTheme == "dark", false)
-	d.radio(d.lang.ThemeLight(), 170, y+18, 60, 22, ID_THEME_L, d.cfg.IconTheme == "light", false)
-	y += 56
-
-	d.group(d.lang.LanguageGroup(), 12, y, 270, 48)
-	d.radio("English", 22, y+18, 70, 22, ID_LANG_EN, d.cfg.Language == "en", true)
-	d.radio("Українська", 100, y+18, 150, 22, ID_LANG_UK, d.cfg.Language == "uk", false)
-	y += 56
-
-	d.group(d.lang.FontScaleGroup(), 12, y, 340, 48)
-	d.slider(86, y+14, 180, 24, ID_FONT_SCALE, d.cfg.FontScale, 1, 100)
-	d.fontScaleLabel = d.static(fmt.Sprintf("%d%%", d.cfg.FontScale), 272, y+16, 40, 20)
-	y += 56
-
-	d.group(d.lang.UpdateInterval(), 12, y, 340, 48)
-	d.combo(86, y+14, 180, 200, ID_INTERVAL, d.cfg.UpdateInterval)
-	y += 66
+	for _, f := range fields {
+		switch f.Key {
+		case settingsform.KeyCity:
+			d.static(f.Group, 12, y+4, 70, 20)
+			d.edit(f.Value, 86, y, 200, 24, ID_CITY_EDIT)
+			y += 30
+			d.button(f.Action, 294, y+2, 70, 24, ID_SEARCH)
+			y += 30
+			d.listBox(86, y, 278, 100, ID_CITY_LIST)
+			y += 108
+		case settingsform.KeyLat:
+			d.static(f.Label, 12, y+4, 70, 20)
+			d.edit(f.Value, 86, y, 120, 24, ID_LAT_EDIT)
+			y += 30
+		case settingsform.KeyLon:
+			d.static(f.Label, 12, y+4, 70, 20)
+			d.edit(f.Value, 86, y, 120, 24, ID_LON_EDIT)
+			y += 40
+		case settingsform.KeyUnits:
+			d.group(f.Label, 12, y, 150, 48)
+			d.radio(f.Options[0].Label, 22, y+18, 60, 22, ID_TEMP_C, f.Active == 0, true)
+			d.radio(f.Options[1].Label, 82, y+18, 60, 22, ID_TEMP_F, f.Active == 1, false)
+			y += 56
+		case settingsform.KeyPressure:
+			d.group(f.Label, 12, y, 280, 48)
+			d.radio(f.Options[0].Label, 22, y+18, 60, 22, ID_PRES_H, f.Active == 0, true)
+			d.radio(f.Options[1].Label, 90, y+18, 70, 22, ID_PRES_M, f.Active == 1, false)
+			d.radio(f.Options[2].Label, 170, y+18, 110, 22, ID_PRES_I, f.Active == 2, false)
+			y += 56
+		case settingsform.KeyWind:
+			d.group(f.Label, 12, y, 180, 48)
+			d.radio(f.Options[0].Label, 22, y+18, 60, 22, ID_WIND_MS, f.Active == 0, true)
+			d.radio(f.Options[1].Label, 90, y+18, 70, 22, ID_WIND_KMH, f.Active == 1, false)
+			y += 56
+		case settingsform.KeyTheme:
+			d.group(f.Label, 12, y, 280, 48)
+			d.radio(f.Options[0].Label, 22, y+18, 60, 22, ID_THEME_A, f.Active == 0, true)
+			d.radio(f.Options[1].Label, 90, y+18, 60, 22, ID_THEME_D, f.Active == 1, false)
+			d.radio(f.Options[2].Label, 170, y+18, 60, 22, ID_THEME_L, f.Active == 2, false)
+			y += 56
+		case settingsform.KeyLanguage:
+			d.group(f.Label, 12, y, 270, 48)
+			d.radio(f.Options[0].Label, 22, y+18, 70, 22, ID_LANG_EN, f.Active == 0, true)
+			d.radio(f.Options[1].Label, 100, y+18, 150, 22, ID_LANG_UK, f.Active == 1, false)
+			y += 56
+		case settingsform.KeyFontScale:
+			d.group(f.Label, 12, y, 340, 48)
+			d.slider(86, y+14, 180, 24, ID_FONT_SCALE, f.Active, f.Min, f.Max)
+			d.fontScaleLabel = d.static(fmt.Sprintf("%d%%", f.Active), 272, y+16, 40, 20)
+			y += 56
+		case settingsform.KeyInterval:
+			d.group(f.Label, 12, y, 340, 48)
+			d.comboWithOptions(86, y+14, 180, 200, ID_INTERVAL, f.Options, f.Active)
+			y += 66
+		}
+	}
 
 	d.button(d.lang.SaveBtn(), 60, y, 90, 28, ID_SAVE)
 	d.button(d.lang.CancelBtn(), 160, y, 90, 28, ID_CANCEL)
 	d.button(d.lang.DeleteCfgBtn(), 260, y, 130, 28, ID_DEL_CFG)
+}
+
+func (d *setDlg) comboWithOptions(x, y, w, dropH int, id int32, options []settingsform.Option, active int) {
+	cls := syscall.StringToUTF16Ptr("COMBOBOX")
+	hwnd := win.CreateWindowEx(0, cls, nil,
+		win.WS_CHILD|win.WS_VISIBLE|win.WS_VSCROLL|win.CBS_DROPDOWNLIST|win.WS_TABSTOP,
+		scaleDPI(x, d.dpi), scaleDPI(y, d.dpi), scaleDPI(w, d.dpi), scaleDPI(dropH, d.dpi),
+		d.hwnd, win.HMENU(id), 0, nil)
+	if hwnd == 0 {
+		return
+	}
+	d.adopt(hwnd)
+	for _, opt := range options {
+		lb := syscall.StringToUTF16(opt.Label)
+		win.SendMessage(hwnd, win.CB_ADDSTRING, 0, uintptr(unsafe.Pointer(&lb[0])))
+		runtime.KeepAlive(lb)
+	}
+	win.SendMessage(hwnd, win.CB_SETCURSEL, uintptr(active), 0)
 }
 
 // The layout helpers below all take 96-DPI units and hand every new control
@@ -444,30 +469,7 @@ func (d *setDlg) slider(x, y, w, h int, id int32, pos, lo, hi int) {
 	d.adopt(hwnd)
 }
 
-func (d *setDlg) combo(x, y, w, dropH int, id int32, curMinutes int) {
-	cls := syscall.StringToUTF16Ptr("COMBOBOX")
-	// The height given to a combo box is the height of its dropped-down list;
-	// the closed control sizes itself to its font.
-	hwnd := win.CreateWindowEx(0, cls, nil,
-		win.WS_CHILD|win.WS_VISIBLE|win.WS_VSCROLL|win.CBS_DROPDOWNLIST|win.WS_TABSTOP,
-		scaleDPI(x, d.dpi), scaleDPI(y, d.dpi), scaleDPI(w, d.dpi), scaleDPI(dropH, d.dpi),
-		d.hwnd, win.HMENU(id), 0, nil)
-	if hwnd == 0 {
-		log.Print("settings: combo box creation failed")
-		return
-	}
-	d.adopt(hwnd)
-	sel := 0
-	for i, iv := range config.Intervals {
-		lb := syscall.StringToUTF16(iv.Label)
-		win.SendMessage(hwnd, win.CB_ADDSTRING, 0, uintptr(unsafe.Pointer(&lb[0])))
-		runtime.KeepAlive(lb)
-		if iv.Minutes == curMinutes {
-			sel = i
-		}
-	}
-	win.SendMessage(hwnd, win.CB_SETCURSEL, uintptr(sel), 0)
-}
+
 
 func (d *setDlg) getSlider(id int32) int {
 	hwnd := win.GetDlgItem(d.hwnd, id)
@@ -660,58 +662,51 @@ func (d *setDlg) isChecked(id int32) bool {
 }
 
 func (d *setDlg) onDeleteCfg() {
-	if err := config.Delete(); err != nil {
-		log.Printf("settings: deleting the config failed: %v", err)
-	}
-	d.finish(config.Default())
+	nc := settingsform.Adopt(d.cfg, nil, settingsform.ActionReset)
+	d.finish(nc)
 	win.DestroyWindow(d.hwnd)
 }
 
 func (d *setDlg) onSave() {
-	nc := *d.cfg
-	nc.CityName = d.getText(ID_CITY_EDIT)
-	nc.Latitude = config.ParseCoord(d.getText(ID_LAT_EDIT), d.cfg.Latitude)
-	nc.Longitude = config.ParseCoord(d.getText(ID_LON_EDIT), d.cfg.Longitude)
-
+	values := map[settingsform.Key]string{
+		settingsform.KeyCity:      d.getText(ID_CITY_EDIT),
+		settingsform.KeyLat:       d.getText(ID_LAT_EDIT),
+		settingsform.KeyLon:       d.getText(ID_LON_EDIT),
+		settingsform.KeyFontScale: fmt.Sprintf("%d", d.getSlider(ID_FONT_SCALE)),
+		settingsform.KeyInterval:  fmt.Sprintf("%d", d.getComboSel(ID_INTERVAL)),
+	}
 	if d.isChecked(ID_TEMP_F) {
-		nc.Units = "fahrenheit"
+		values[settingsform.KeyUnits] = "1"
 	} else {
-		nc.Units = "celsius"
+		values[settingsform.KeyUnits] = "0"
 	}
 	if d.isChecked(ID_PRES_M) {
-		nc.PressureUnit = "mmhg"
+		values[settingsform.KeyPressure] = "1"
 	} else if d.isChecked(ID_PRES_I) {
-		nc.PressureUnit = "inhg"
+		values[settingsform.KeyPressure] = "2"
 	} else {
-		nc.PressureUnit = "hpa"
-	}
-	if d.isChecked(ID_THEME_D) {
-		nc.IconTheme = "dark"
-	} else if d.isChecked(ID_THEME_L) {
-		nc.IconTheme = "light"
-	} else {
-		nc.IconTheme = "auto"
-	}
-	if d.isChecked(ID_LANG_UK) {
-		nc.Language = "uk"
-	} else {
-		nc.Language = "en"
+		values[settingsform.KeyPressure] = "0"
 	}
 	if d.isChecked(ID_WIND_KMH) {
-		nc.WindUnit = "kmh"
+		values[settingsform.KeyWind] = "1"
 	} else {
-		nc.WindUnit = "ms"
+		values[settingsform.KeyWind] = "0"
 	}
-	nc.FontScale = d.getSlider(ID_FONT_SCALE)
+	if d.isChecked(ID_THEME_D) {
+		values[settingsform.KeyTheme] = "1"
+	} else if d.isChecked(ID_THEME_L) {
+		values[settingsform.KeyTheme] = "2"
+	} else {
+		values[settingsform.KeyTheme] = "0"
+	}
+	if d.isChecked(ID_LANG_UK) {
+		values[settingsform.KeyLanguage] = "1"
+	} else {
+		values[settingsform.KeyLanguage] = "0"
+	}
 
-	if sel := d.getComboSel(ID_INTERVAL); sel >= 0 && sel < len(config.Intervals) {
-		nc.UpdateInterval = config.Intervals[sel].Minutes
-	}
-
-	if err := nc.Save(); err != nil {
-		log.Printf("settings: saving the config failed: %v", err)
-	}
-	d.finish(&nc)
+	nc := settingsform.Adopt(d.cfg, values, settingsform.ActionSave)
+	d.finish(nc)
 	win.DestroyWindow(d.hwnd)
 }
 

@@ -56,24 +56,3 @@ func TestParseCoordKeepsPreviousOnGarbage(t *testing.T) {
 	}
 }
 
-func TestIntervalIndexMatchesLabels(t *testing.T) {
-	if len(IntervalLabels()) != len(Intervals) {
-		t.Fatal("label list and interval list have drifted apart")
-	}
-	for i, iv := range Intervals {
-		if got := IntervalIndex(iv.Minutes); got != i {
-			t.Errorf("IntervalIndex(%d) = %d, want %d", iv.Minutes, got, i)
-		}
-	}
-}
-
-func TestIntervalIndexUnknownValue(t *testing.T) {
-	// config.Default() stores 10 minutes, which is not one of the offered
-	// options, so the dropdown cannot show it. Saving then silently changes the
-	// stored value - inherited from the other backends, which offer the same
-	// five choices, but worth pinning so it is a decision rather than a
-	// surprise.
-	if got := IntervalIndex(10); got != 0 {
-		t.Errorf("IntervalIndex(10) = %d, want the first option", got)
-	}
-}

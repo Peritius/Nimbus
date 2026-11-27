@@ -6,4 +6,5 @@ Exec=nimbus-gtk
 Terminal=false
 Categories=Utility;
 StartupNotify=false
+StartupWMClass=nimbus-gtk
 Icon=nimbus-gtk
