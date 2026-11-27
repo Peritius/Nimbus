@@ -4,13 +4,13 @@ package ui
 
 import (
 	"image/color"
-	"log"
 	"time"
 
 	"github.com/Peritius/Nimbus/internal/fonts"
 	"github.com/Peritius/Nimbus/internal/gtk"
 	"github.com/Peritius/Nimbus/internal/gui"
 	"github.com/Peritius/Nimbus/internal/i18n"
+	"github.com/Peritius/Nimbus/internal/panelctl"
 	"github.com/Peritius/Nimbus/internal/panelspec"
 	"github.com/Peritius/Nimbus/internal/weather"
 )
@@ -75,9 +75,8 @@ var (
 	forecastWindow  gtk.Window
 	forecastDismiss func()
 	forecastPage    uintptr
-	forecastReq  *gui.Forecast
-	forecastLang i18n.Lang
-	forecastStop chan struct{}
+	forecastReq     *gui.Forecast
+	forecastLang    i18n.Lang
 )
 
 // closeOpenPanel makes the tray icon a toggle: if the panel is up, the click
@@ -95,91 +94,61 @@ func closeOpenPanel() bool {
 	return false
 }
 
-// showForecast opens the 7-day forecast panel. It returns immediately: the
-// forecast is fetched on its own goroutine because the caller is the tray's
-// single menu-dispatch loop, and a blocking 10s HTTP call there would freeze
-// Settings, About and Quit along with it.
-func showForecast(req gui.Forecast) {
-	// The pointer is sampled now, while the user's click is still fresh, rather
-	// than when the window is finally built: the fetch in between can take up
-	// to ten seconds, by which time the pointer may be on another monitor
-	// entirely. GDK is not thread-safe, so even this read goes through the GTK
-	// loop - it costs a fraction of a millisecond.
-	type start struct {
-		at       gtk.Rect
-		consumed bool
-	}
-	begin := make(chan start, 1)
+// gtkPanel is this backend's panelctl.Renderer. The life cycle - toggle, cache
+// wait, fallback and the update subscription - lives in internal/panelctl; this
+// type only answers the toolkit questions.
+type gtkPanel struct {
+	// at is the pointer anchor for the panel that may follow. It is sampled in
+	// Up, which runs at click time, rather than in Show: the fetch in between
+	// can take up to ten seconds, by which time the pointer may be on another
+	// monitor entirely.
+	at gtk.Rect
+}
+
+// Up reports whether a panel is on screen and, when there is none, captures the
+// pointer anchor for the panel that may follow. Must run on the GTK thread,
+// which is what gtk.Invoke is for: GDK is not thread-safe, and even this read
+// costs a fraction of a millisecond through the loop.
+func (p *gtkPanel) Up() bool {
+	var up bool
 	if err := gtk.Invoke(func() {
-		if closeOpenPanel() {
-			begin <- start{consumed: true}
+		if forecastWindow != 0 {
+			up = true
 			return
 		}
-		begin <- start{at: pointerAnchor()}
+		p.at = pointerAnchor()
 	}); err != nil {
-		begin <- start{}
+		// The GTK loop is unreachable: there is no panel and no anchor either.
+		return false
 	}
+	return up
+}
 
-	go func() {
-		s := <-begin
-		if s.consumed {
-			return
-		}
+// Show builds the panel. The remembered position and the anchor are both in the
+// request and the anchor; buildForecast decides between them through
+// panelspec.Origin, shared with the other two backends.
+func (p *gtkPanel) Show(s panelctl.Spec) {
+	l := i18n.ParseLang(s.Req.Lang)
+	gtk.Invoke(func() { buildForecast(s.Rows, s.Req, l, p.at) })
+}
 
-		l := i18n.ParseLang(req.Lang)
+// Update replaces the table of the open panel in place. The window is not
+// rebuilt: that is what used to make the panel flicker and jump.
+func (p *gtkPanel) Update(rows []weather.DailyForecast) {
+	gtk.Invoke(func() { updateForecast(rows) })
+}
 
-		_, cachedDaily := weather.Cached(req.Lat, req.Lon)
-		if cachedDaily == nil {
-			log.Print("forecast: no cached data, waiting for first fetch")
-			select {
-			case <-weather.UpdateCh:
-				_, cachedDaily = weather.Cached(req.Lat, req.Lon)
-			case <-time.After(5 * time.Second):
-				log.Print("forecast: first fetch timed out, probing API directly")
-				_, daily, err := weather.FetchAll(req.Lat, req.Lon)
-				if err == nil && len(daily) > 0 {
-					_, cachedDaily = weather.Cached(req.Lat, req.Lon)
-				}
-			}
-			if cachedDaily == nil {
-				gui.Current().Error(appName, l.NetworkError())
-				return
-			}
-		}
+// Close dismisses the panel through its own closer, so a position the user
+// dragged to is still reported.
+func (p *gtkPanel) Close() {
+	gtk.Invoke(func() { closeOpenPanel() })
+}
 
-		if forecastWindow == 0 {
-			gtk.Invoke(func() {
-				if forecastWindow == 0 {
-					buildForecast(cachedDaily, req, l, s.at)
-				}
-			})
-		}
-
-		if forecastStop != nil {
-			close(forecastStop)
-			forecastStop = nil
-		}
-		stop := make(chan struct{})
-		forecastStop = stop
-		go func() {
-			for {
-				select {
-				case <-weather.UpdateCh:
-					gtk.Invoke(func() {
-						if forecastWindow == 0 {
-							return
-						}
-						_, cachedDaily := weather.Cached(req.Lat, req.Lon)
-						if cachedDaily != nil {
-							updateForecast(cachedDaily)
-						}
-					})
-				case <-stop:
-					return
-				}
-			}
-		}()
-	}()
+// showForecast opens the 7-day forecast panel. It returns immediately: the
+// fetch and the update subscription are panelctl's business, and the caller is
+// the tray's single menu-dispatch loop.
+func showForecast(req gui.Forecast) {
+	panelctl.Open(&gtkPanel{}, req)
 }
 
 // pointerAnchor captures where the panel should be anchored. A zero rect means
@@ -221,12 +190,6 @@ func buildForecast(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang, 
 		return
 	}
 
-	// Останавливаем предыдущий тикер, если есть.
-	if forecastStop != nil {
-		close(forecastStop)
-		forecastStop = nil
-	}
-
 	ensureAppIcon()
 	// The theme option, applied to the process's own GtkSettings before the window
 	// is built - "auto" leaves the property alone, so the desktop's preference
@@ -257,10 +220,6 @@ func buildForecast(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang, 
 		forecastDismiss = nil
 		forecastPage = 0
 		forecastReq = nil
-		if forecastStop != nil {
-			close(forecastStop)
-			forecastStop = nil
-		}
 	})
 	gtk.SetName(uintptr(win), forecastWindowID)
 

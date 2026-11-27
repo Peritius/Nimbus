@@ -15,26 +15,13 @@
 
 ### P1 — паритет
 
-- [ ] **Шаг 3. `internal/panelctl` — жизненный цикл панели.** Главный выигрыш.
-      Три копии (ожидание кэша, 5-секундный fallback, toggle, подписка на
-      `weather.UpdateCh`, отписка): `internal/ui/forecast_linux.go`,
-      `internal/qt/forecast_linux.go`, `internal/ui/forecast_windows.go`.
-      Интерфейс рендерера: `Up() bool`, `Show(spec)`, `Update(rows)` (на месте,
-      без пересоздания), `Close()`.
-      Здесь же: **`nimbus_qt_forecast_update(rows)`** — Qt пересоздаёт панель при
-      автообновлении (`refreshPanel`: close → build), из-за чего окно мигает и
-      отпрыгивает к сохранённой позиции, а при первом запуске — к курсору;
-      удалить мёртвое `gui.Forecast.Interval`; закрыть гонки в `internal/tray`
-      (`cfg`, `lastData`, `lang` читаются без синхронизации).
-      Критерий: панель не мигает и не двигается при обновлении; `go test -race`
-      на сценарии «открыл–закрыл–открыл».
-
 - [ ] **Шаг 4. `panelctl` на Qt и Windows + About.**
-      Перевести оставшиеся два бэкенда. Добавить логотип в Qt About
-      (`nimbus_qt_about` рисует только текст; GTK и Win32 — логотип).
-      Сверить `qtshim/shim.h` ↔ `internal/qt/load_linux.go`: 28 имён
-      привязываются строками, опечатка ловится только в рантайме — нужен тест
-      или `nimbus_qt_api_version()` с проверкой при загрузке.
+      Перевести оставшиеся два бэкенда на `panelctl.Renderer` (GTK переведён
+      шагом 3). Добавить логотип в Qt About (`nimbus_qt_about` рисует только
+      текст; GTK и Win32 — логотип). Сверить `qtshim/shim.h` ↔
+      `internal/qt/load_linux.go`: 34 имени привязываются строками, опечатка
+      ловится только в рантайме — нужен тест или `nimbus_qt_api_version()` с
+      проверкой при загрузке.
 
 - [ ] **Шаг 5. `internal/settingsform` — состав формы вместо четырёх копий.**
       Правила «какие поля, какие опции, как читать, как сохранять» написаны
@@ -116,6 +103,15 @@
 
 ## Готово
 
+- 2026-11-27 — шаг 3 плана A: `internal/panelctl`. Жизненный цикл панели
+  (ожидание первого фетча с 5-секундным fallback, toggle, отмена, подписка на
+  `weather.UpdateCh`) собран в один пакет; бэкенд отдаёт `Up`/`Show`/`Update`/
+  `Close`. GTK переведён. Qt обновляет таблицу на месте через
+  `nimbus_qt_forecast_update`/`Panel::setDays` — окно больше не мигает и не
+  отпрыгивает к сохранённой позиции. Удалено мёртвое `gui.Forecast.Interval`.
+  Гонки в `internal/tray` закрыты: `cfg` и последнее показание —
+  `atomic.Pointer` со снимками, `refreshCancel`/`fetchErrors` под мьютексами,
+  язык выводится из снимка конфига.
 - 2026-11-24 — границы платформ. Поддерживаемые: Windows и на Linux
   Debian/Ubuntu, Fedora, Arch. Для Arch добавлены `dist/arch/nimbus-gtk` и
   `dist/arch/nimbus-qt` с PKGBUILD: `makepkg -si` собирает из тега и ставит

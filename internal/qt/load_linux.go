@@ -73,6 +73,7 @@ var (
 	qtPanelHeader func(string, int32)
 	qtPanelRow    func(string, string, string, string, string)
 	qtPanelSize   func(*int32, *int32) int32
+	qtPanelUpdate func() int32
 	qtPointer     func(*int32, *int32) int32
 	qtMonitorAt   func(int32, int32, *int32) int32
 	qtPanelShow   func(uint64, int32, int32, int32, uintptr)
@@ -160,6 +161,7 @@ func load() error {
 		purego.RegisterLibFunc(&qtPanelHeader, lib, "nimbus_qt_forecast_header")
 		purego.RegisterLibFunc(&qtPanelRow, lib, "nimbus_qt_forecast_row")
 		purego.RegisterLibFunc(&qtPanelSize, lib, "nimbus_qt_forecast_size")
+		purego.RegisterLibFunc(&qtPanelUpdate, lib, "nimbus_qt_forecast_update")
 		purego.RegisterLibFunc(&qtPointer, lib, "nimbus_qt_pointer")
 		purego.RegisterLibFunc(&qtMonitorAt, lib, "nimbus_qt_monitor_at")
 		purego.RegisterLibFunc(&qtPanelShow, lib, "nimbus_qt_forecast_show")

@@ -157,6 +157,10 @@ public:
     void attach(unsigned long long id,
                 void (*event)(unsigned long long, long long, long long, long long));
 
+    // setDays replaces the table with the rows accumulated by the last
+    // begin/header/row sequence, without recreating the window.
+    void setDays(const PanelSpec &s);
+
 protected:
     void mousePressEvent(QMouseEvent *) override;
     void closeEvent(QCloseEvent *) override;
@@ -169,6 +173,11 @@ private:
     unsigned long long id_ = 0;
     Metrics m_;
     void (*event_)(unsigned long long, long long, long long, long long) = nullptr;
+
+    // grid_ is the table currently inside the panel's box layout. setDays
+    // removes it before building the replacement, so a refresh does not stack
+    // tables on top of each other.
+    QGridLayout *grid_ = nullptr;
 
     bool closed_ = false;
     // handedOff_ and origin_ are the two halves of what licenses reporting a
@@ -270,6 +279,7 @@ void Panel::buildTable(const PanelSpec &s) {
     const int ruleH = m_.rulePx;
 
     QGridLayout *grid = new QGridLayout();
+    grid_ = grid;
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setVerticalSpacing(m_.rowGapY);
     grid->setHorizontalSpacing(m_.colGapX);
@@ -317,6 +327,35 @@ void Panel::buildTable(const PanelSpec &s) {
     grid->setColumnStretch(cols, 1);
 
     static_cast<QVBoxLayout *>(layout())->addLayout(grid);
+}
+
+// setDays replaces the table without touching the window itself: same widget,
+// same position, same identity and callback. This is what a refresh is now,
+// instead of close-and-build, which made the panel flicker and jump.
+//
+// The old cells are hidden before deleteLater because a widget queued for
+// deletion is still a child and still visible until the event loop gets to it.
+void Panel::setDays(const PanelSpec &s) {
+    // buildTable reads the metrics off m_, which the constructor set from the
+    // first spec; a later spec may in principle carry different ones, so adopt
+    // them before rebuilding rather than mixing old and new.
+    m_ = s.metrics;
+    if (grid_) {
+        while (QLayoutItem *item = grid_->takeAt(0)) {
+            if (QWidget *w = item->widget()) {
+                w->hide();
+                w->deleteLater();
+            }
+            delete item;
+        }
+        if (QLayout *outer = layout()) {
+            outer->removeItem(grid_);
+        }
+        delete grid_;
+        grid_ = nullptr;
+    }
+    buildTable(s);
+    adjustSize();
 }
 
 // A press anywhere on the body starts a window-manager move, which is what makes
@@ -758,6 +797,16 @@ int nimbus_qt_forecast_size(int *w, int *h) {
     if (h) {
         *h = sz.height();
     }
+    spec = PanelSpec();
+    return 1;
+}
+
+int nimbus_qt_forecast_update(void) {
+    if (!app || !panel) {
+        spec = PanelSpec();
+        return 0;
+    }
+    panel->setDays(spec);
     spec = PanelSpec();
     return 1;
 }

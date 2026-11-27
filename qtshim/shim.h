@@ -165,6 +165,13 @@ void nimbus_qt_forecast_row(const char *day, const char *symbol, const char *tem
 // is a panel to show, 0 if not (no toolkit, or one is already up).
 int nimbus_qt_forecast_size(int *w, int *h);
 
+// nimbus_qt_forecast_update replaces the rows of the panel that is already on
+// screen with the ones accumulated since the last begin/header/row, and returns
+// 1. The window is not recreated: rebuilding it on every refresh is what made
+// the panel flicker and jump back to a remembered position. Returns 0 when no
+// panel is up, in which case the accumulated rows are discarded.
+int nimbus_qt_forecast_update(void);
+
 // nimbus_qt_pointer reports the pointer's position in x and y, in the same
 // global coordinates the monitor rectangles use. Returns 0 when there is no
 // pointer to read.

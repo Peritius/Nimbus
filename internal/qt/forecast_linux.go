@@ -126,13 +126,20 @@ func applyTheme(theme string) {
 // canTheme reports whether this shim can act on the theme option.
 func canTheme() bool { return qtCanTheme() != 0 }
 
-// refreshPanel rebuilds the panel with fresh data. Qt thread only.
+// refreshPanel replaces the rows of the panel on screen. It deliberately does
+// not close and rebuild the window: that is what made the panel flicker and jump
+// back to a remembered position on every refresh. The table is rebuilt inside
+// the same widget, so the window keeps its identity, position and callbacks.
+// Qt thread only.
 func refreshPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
 	if !panelUp {
 		return
 	}
-	qtPanelClose()
-	buildPanel(data, req, l)
+	fillPanel(data, req, l)
+	if qtPanelUpdate() == 0 {
+		log.Print("qt: the forecast update found no panel; treating it as closed")
+		panelUp = false
+	}
 }
 
 func buildPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
@@ -171,6 +178,12 @@ func buildPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
 		},
 	})
 
+	fillPanel(data, req, l)
+	placePanel(id, req)
+}
+
+// fillPanel hands the shim a finished table. Qt thread only.
+func fillPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
 	qtPanelBegin(l.ForecastTitle(), panelspec.Width, panelspec.SymbolPt,
 		panelspec.RowGapY, panelspec.ColGapX, panelspec.PagePad,
 		panelspec.PagePadTop, panelspec.TheadPt, panelspec.CellPt,
@@ -192,8 +205,6 @@ func buildPanel(data []weather.DailyForecast, req gui.Forecast, l i18n.Lang) {
 			weather.WindSpeed(d, req.WindUnit, l),
 			weather.Precip(d, l))
 	}
-
-	placePanel(id, req)
 }
 
 // placePanel measures the panel, decides where it goes and shows it.
