@@ -99,7 +99,7 @@ Created automatically on first run:
   "latitude": 50.4501,
   "longitude": 30.5234,
   "city_name": "Kyiv",
-  "update_interval": 10,
+  "update_interval": 5,
   "units": "celsius",
   "pressure_unit": "hpa",
   "wind_unit": "ms",
@@ -120,6 +120,13 @@ Created automatically on first run:
 | `icon_theme` | `auto` / `dark` / `light` | Window theme |
 | `language` | `en` / `uk` | UI language |
 | `font_scale` | int 1–100 | Tray font scale % |
+
+## Platform Notes
+
+- **GNOME**: Requires the AppIndicator (or StatusNotifier) extension to show the tray icon.
+- **Wayland**: Panel positioning is handled by the compositor; exact saved coordinates are not supported by the protocol.
+- **Qt build**: App-level theme switching requires Qt ≥ 6.8 (`QStyleHints::colorScheme`).
+- **Sticky**: Window sticking across all workspaces is supported in the GTK build.
 
 ## Weather API
 
