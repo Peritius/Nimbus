@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+var httpClient = &http.Client{Timeout: 10 * time.Second}
+
 type WeatherData struct {
 	Temperature     float64   `json:"temperature"`
 	ApparentTemp    float64   `json:"apparent_temperature"`
@@ -38,14 +40,13 @@ func Fetch(lat, lon float64) (*WeatherData, error) {
 		lat, lon,
 	)
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(urlStr)
+	resp, err := httpClient.Get(urlStr)
 	if err != nil {
 		return nil, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, fmt.Errorf("read response failed: %w", err)
 	}
@@ -95,13 +96,12 @@ func FetchDaily(lat, lon float64) ([]DailyForecast, error) {
 		"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_sum,wind_speed_10m_max&timezone=auto&forecast_days=7",
 		lat, lon,
 	)
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(urlStr)
+	resp, err := httpClient.Get(urlStr)
 	if err != nil {
 		return nil, fmt.Errorf("daily fetch failed: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, fmt.Errorf("read daily failed: %w", err)
 	}
@@ -112,11 +112,6 @@ func FetchDaily(lat, lon float64) ([]DailyForecast, error) {
 	if err := json.Unmarshal(body, &dr); err != nil {
 		return nil, fmt.Errorf("parse daily JSON failed: %w", err)
 	}
-	// Bounded by the SHORTEST array, not by time's length. These six arrive as
-	// parallel arrays and nothing in the protocol guarantees they are the same
-	// length: a truncated or misbehaving response with one short array indexed out
-	// of range, and this runs on a bare goroutine, so the panic took the whole
-	// tray down rather than failing one forecast.
 	n := len(dr.Daily.Time)
 	for _, l := range []int{len(dr.Daily.TempMax), len(dr.Daily.TempMin),
 		len(dr.Daily.Weather), len(dr.Daily.PrecipSum), len(dr.Daily.WindMax)} {
@@ -184,14 +179,13 @@ func SearchCity(query, lang string) ([]GeoResult, error) {
 	urlStr := fmt.Sprintf("https://geocoding-api.open-meteo.com/v1/search?name=%s&count=15&language=%s&format=json",
 		url.QueryEscape(query), url.QueryEscape(lang))
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(urlStr)
+	resp, err := httpClient.Get(urlStr)
 	if err != nil {
 		return nil, fmt.Errorf("geocoding request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, fmt.Errorf("read geocoding response failed: %w", err)
 	}
@@ -206,36 +200,4 @@ func SearchCity(query, lang string) ([]GeoResult, error) {
 	}
 
 	return gr.Results, nil
-}
-
-type ipGeoData struct {
-	Lat     float64 `json:"lat"`
-	Lon     float64 `json:"lon"`
-	City    string  `json:"city"`
-	Country string  `json:"country"`
-}
-
-func DetectLocation() (string, float64, float64, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get("http://ip-api.com/json/")
-	if err != nil {
-		return "", 0, 0, fmt.Errorf("IP geolocation request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", 0, 0, fmt.Errorf("read IP geolocation failed: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return "", 0, 0, fmt.Errorf("IP geolocation API error %d: %s", resp.StatusCode, string(body))
-	}
-
-	var d ipGeoData
-	if err := json.Unmarshal(body, &d); err != nil {
-		return "", 0, 0, fmt.Errorf("parse IP geolocation failed: %w", err)
-	}
-
-	return d.City + ", " + d.Country, d.Lat, d.Lon, nil
 }

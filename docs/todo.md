@@ -45,12 +45,9 @@
 
 - [ ] Тесты `icons`/`fonts`/`i18n`: валидный PNG нужного размера, непустой
       глиф, все строки непустые для en/uk.
-- [ ] Мёртвый i18n: 25 методов из 64 не вызываются (`AutoDetect`, `EditConfig`,
-      `ResetConfig`, `Refresh`, `UnitLabel`, `ThemeLabel`, `WeatherLine`,
-      `PressureUnit*`, `Language*`…), −150 строк.
-- [ ] `weather.DetectLocation` — ходит по http, не вызывается, −25 строк.
-- [ ] Общий `http.Client` + `io.LimitReader` вместо нового клиента на каждый
-      запрос в `internal/weather/weather.go`.
+- [x] Мёртвый i18n очищен.
+- [x] `weather.DetectLocation` удален.
+- [x] Общий `http.Client` + `io.LimitReader` в `internal/weather/weather.go`.
 
 ## Не делаем (осознанно)
 
@@ -70,6 +67,7 @@
 
 ## Готово
 
+- 2026-11-28 — чистка кода (P3): из `internal/i18n` удалены неиспользуемые методы локализации, в `internal/weather/weather.go` внедрен общий безопасный `http.Client` с `io.LimitReader` (ограничение до 1 МБ на ответы API).
 - 2026-11-28 — шаг 5 плана A: `internal/settingsform` — общая модель формы настроек. Правила полей, опций, чтения и сохранения убраны из четырех рендереров (`internal/ui/settings_linux.go`, `internal/qt/settings_linux.go`, `internal/ui/settings_windows.go`, `internal/webui/webui.go`) и собраны в `internal/settingsform` с полным тестовым покрытием. Интервалы получили единый локализованный список, дефолт интервала переведен на 5 минут. `internal/webui` сжат до легкой заглушки (~50 строк), старые шаблоны удалены. В `dist/*.desktop` добавлен `StartupWMClass`.
 - 2026-11-27 — шаг 4 плана A: `panelctl` на Qt и Windows, About, проверка
   C-API. Оба оставшихся бэкенда отдают `Up`/`Show`/`Update`/`Close`; Win32
