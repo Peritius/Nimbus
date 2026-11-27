@@ -5,15 +5,28 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/basicfont"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
+
+	"github.com/Peritius/Nimbus/internal/fonts"
 )
 
-func bgCol() color.RGBA {
-	return color.RGBA{R: 50, G: 50, B: 50, A: 220}
+var (
+	parseOnce  sync.Once
+	parsedFont *sfnt.Font
+	parseErr   error
+)
+
+func getFont() (*sfnt.Font, error) {
+	parseOnce.Do(func() {
+		parsedFont, parseErr = sfnt.Parse(fonts.TTF())
+	})
+	return parsedFont, parseErr
 }
 
 func tempStr(temp float64) string {
@@ -38,23 +51,44 @@ func GenerateScale(temp float64, code int, theme string, fontScale int) []byte {
 // made-up number is worse than a dash, which is what the tray used to paint.
 func Placeholder(fontScale int) []byte {
 	return encodeIcon(
-		renderText("-", 32, fontScale),
-		renderText("-", 64, fontScale),
+		renderText("-", 32, fontScale, 0, 0, "dark"),
+		renderText("-", 64, fontScale, 0, 0, "dark"),
 	)
 }
 
 func MakeIcon(temp float64, code int, theme string, fontScale int) []byte {
-	_ = code
-	_ = theme
 	text := tempStr(temp)
-	s32 := renderText(text, 32, fontScale)
-	s64 := renderText(text, 64, fontScale)
+	s32 := renderText(text, 32, fontScale, temp, code, theme)
+	s64 := renderText(text, 64, fontScale, temp, code, theme)
 	return encodeIcon(s32, s64)
 }
 
-func renderText(text string, sz int, fontScale int) *image.RGBA {
+func renderText(text string, sz int, fontScale int, temp float64, code int, theme string) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, sz, sz))
-	bg := bgCol()
+
+	isDark := theme != "light"
+	var bg color.RGBA
+	var fg color.NRGBA
+
+	if isDark {
+		bg = color.RGBA{R: 50, G: 50, B: 50, A: 220}
+		if temp < 0 {
+			fg = color.NRGBA{R: 112, G: 176, B: 255, A: 255}
+		} else if temp > 25 {
+			fg = color.NRGBA{R: 255, G: 153, B: 85, A: 255}
+		} else {
+			fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+		}
+	} else {
+		bg = color.RGBA{R: 240, G: 240, B: 240, A: 220}
+		if temp < 0 {
+			fg = color.NRGBA{R: 0, G: 102, B: 204, A: 255}
+		} else if temp > 25 {
+			fg = color.NRGBA{R: 204, G: 85, B: 0, A: 255}
+		} else {
+			fg = color.NRGBA{R: 30, G: 30, B: 30, A: 255}
+		}
+	}
 
 	for y := 0; y < sz; y++ {
 		for x := 0; x < sz; x++ {
@@ -69,78 +103,55 @@ func renderText(text string, sz int, fontScale int) *image.RGBA {
 		}
 	}
 
-	drawTempFit(img, text, sz, fontScale)
-
-	return img
-}
-
-func drawTempFit(img *image.RGBA, text string, sz int, fontScale int) {
-	face := basicfont.Face7x13
-
-	adv := font.MeasureString(face, text)
-	baseW := adv.Ceil()
-	baseH := face.Metrics().Height.Ceil()
-
-	targetH := float64(sz-2) * float64(fontScale) / 100.0
-	if targetH < 1 {
-		targetH = 1
+	fontParsed, err := getFont()
+	if err != nil {
+		return img
 	}
 
-	maxH := float64(sz) * 0.9
-	if targetH > maxH {
-		targetH = maxH
+	targetH := float64(sz-4) * float64(fontScale) / 100.0
+	if targetH < 8 {
+		targetH = 8
+	}
+	if targetH > float64(sz)*0.85 {
+		targetH = float64(sz) * 0.85
 	}
 
-	scale := int(math.Ceil(targetH / float64(baseH)))
-	if scale < 1 {
-		scale = 1
+	em := targetH * 1.3
+	face, err := opentype.NewFace(fontParsed, &opentype.FaceOptions{
+		Size: em, DPI: 72, Hinting: font.HintingFull,
+	})
+	if err != nil {
+		return img
 	}
-	if scale > 4 {
-		scale = 4
-	}
+	defer face.Close()
 
-	small := image.NewRGBA(image.Rect(0, 0, baseW, baseH))
-	white := image.NewUniform(color.White)
 	d := &font.Drawer{
-		Dst:  small,
-		Src:  white,
 		Face: face,
-		Dot:  fixed.P(0, face.Metrics().Ascent.Ceil()),
+	}
+	adv := d.MeasureString(text)
+	textW := adv.Ceil()
+	metrics := face.Metrics()
+	textH := (metrics.Ascent - metrics.Descent).Ceil()
+
+	if textW <= 0 || textH <= 0 {
+		return img
+	}
+
+	textImg := image.NewNRGBA(image.Rect(0, 0, textW+4, textH+4))
+	d.Dst = textImg
+	d.Src = image.NewUniform(fg)
+	d.Dot = fixed.Point26_6{
+		X: fixed.I(2),
+		Y: metrics.Ascent,
 	}
 	d.DrawString(text)
 
-	if scale > 1 {
-		big := image.NewRGBA(image.Rect(0, 0, baseW*scale, baseH*scale))
-		for y := 0; y < baseH*scale; y++ {
-			for x := 0; x < baseW*scale; x++ {
-				big.Set(x, y, small.At(x/scale, y/scale))
-			}
-		}
-		small = big
-	}
+	xOff := (sz - textW) / 2
+	yOff := (sz - textH) / 2
 
-	srcW := float64(baseW * scale)
-	srcH := float64(baseH * scale)
-	dstW := targetH * srcW / srcH
-	if dstW > float64(sz) {
-		dstW = float64(sz)
-	}
+	draw.Draw(img, image.Rect(xOff, yOff, xOff+textW+4, yOff+textH+4), textImg, image.Point{}, draw.Over)
 
-	xOff := (float64(sz) - dstW) / 2
-	yOff := (float64(sz) - targetH) / 2
-	if yOff < 0 {
-		yOff = 0
-	}
-	if xOff < 0 {
-		xOff = 0
-	}
+	_ = code // reserved for condition/accent styling if needed
 
-	src := image.Rectangle{Max: image.Point{X: int(srcW), Y: int(srcH)}}
-	dst := image.Rectangle{
-		Min: image.Point{X: int(xOff), Y: int(yOff)},
-		Max: image.Point{X: int(xOff + dstW), Y: int(yOff + targetH)},
-	}
-	draw.BiLinear.Scale(img, dst, small, src, draw.Over, nil)
+	return img
 }
-
-
