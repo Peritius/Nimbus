@@ -4,7 +4,6 @@ package ui
 
 import (
 	"fmt"
-	"log"
 	"strconv"
 	"time"
 
