@@ -5,29 +5,12 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"sync"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/font/sfnt"
+	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
-
-	"github.com/Peritius/Nimbus/internal/fonts"
 )
-
-var (
-	parseOnce  sync.Once
-	parsedFont *sfnt.Font
-	parseErr   error
-)
-
-func getFont() (*sfnt.Font, error) {
-	parseOnce.Do(func() {
-		parsedFont, parseErr = sfnt.Parse(fonts.TTF())
-	})
-	return parsedFont, parseErr
-}
 
 func tempStr(temp float64) string {
 	t := int(math.Round(temp))
@@ -68,25 +51,25 @@ func renderText(text string, sz int, fontScale int, temp float64, code int, them
 
 	isDark := theme != "light"
 	var bg color.RGBA
-	var fg color.NRGBA
+	var fg color.RGBA
 
 	if isDark {
 		bg = color.RGBA{R: 50, G: 50, B: 50, A: 220}
 		if temp < 0 {
-			fg = color.NRGBA{R: 112, G: 176, B: 255, A: 255}
+			fg = color.RGBA{R: 112, G: 176, B: 255, A: 255}
 		} else if temp > 25 {
-			fg = color.NRGBA{R: 255, G: 153, B: 85, A: 255}
+			fg = color.RGBA{R: 255, G: 153, B: 85, A: 255}
 		} else {
-			fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+			fg = color.RGBA{R: 255, G: 255, B: 255, A: 255}
 		}
 	} else {
 		bg = color.RGBA{R: 240, G: 240, B: 240, A: 220}
 		if temp < 0 {
-			fg = color.NRGBA{R: 0, G: 102, B: 204, A: 255}
+			fg = color.RGBA{R: 0, G: 102, B: 204, A: 255}
 		} else if temp > 25 {
-			fg = color.NRGBA{R: 204, G: 85, B: 0, A: 255}
+			fg = color.RGBA{R: 204, G: 85, B: 0, A: 255}
 		} else {
-			fg = color.NRGBA{R: 30, G: 30, B: 30, A: 255}
+			fg = color.RGBA{R: 30, G: 30, B: 30, A: 255}
 		}
 	}
 
@@ -103,55 +86,74 @@ func renderText(text string, sz int, fontScale int, temp float64, code int, them
 		}
 	}
 
-	fontParsed, err := getFont()
-	if err != nil {
-		return img
-	}
+	face := basicfont.Face7x13
+	adv := font.MeasureString(face, text)
+	baseW := adv.Ceil()
+	baseH := face.Metrics().Height.Ceil()
 
 	targetH := float64(sz-4) * float64(fontScale) / 100.0
 	if targetH < 8 {
 		targetH = 8
 	}
-	if targetH > float64(sz)*0.85 {
-		targetH = float64(sz) * 0.85
+	maxH := float64(sz) * 0.85
+	if targetH > maxH {
+		targetH = maxH
 	}
 
-	em := targetH * 1.3
-	face, err := opentype.NewFace(fontParsed, &opentype.FaceOptions{
-		Size: em, DPI: 72, Hinting: font.HintingFull,
-	})
-	if err != nil {
-		return img
+	scale := int(math.Ceil(targetH / float64(baseH)))
+	if scale < 1 {
+		scale = 1
 	}
-	defer face.Close()
+	if scale > 6 {
+		scale = 6
+	}
 
+	small := image.NewRGBA(image.Rect(0, 0, baseW, baseH))
+	fgUniform := image.NewUniform(fg)
 	d := &font.Drawer{
+		Dst:  small,
+		Src:  fgUniform,
 		Face: face,
-	}
-	adv := d.MeasureString(text)
-	textW := adv.Ceil()
-	metrics := face.Metrics()
-	textH := (metrics.Ascent - metrics.Descent).Ceil()
-
-	if textW <= 0 || textH <= 0 {
-		return img
-	}
-
-	textImg := image.NewNRGBA(image.Rect(0, 0, textW+4, textH+4))
-	d.Dst = textImg
-	d.Src = image.NewUniform(fg)
-	d.Dot = fixed.Point26_6{
-		X: fixed.I(2),
-		Y: metrics.Ascent,
+		Dot:  fixed.P(0, face.Metrics().Ascent.Ceil()),
 	}
 	d.DrawString(text)
 
-	xOff := (sz - textW) / 2
-	yOff := (sz - textH) / 2
+	scaledW := baseW * scale
+	scaledH := baseH * scale
+	big := image.NewRGBA(image.Rect(0, 0, scaledW, scaledH))
 
-	draw.Draw(img, image.Rect(xOff, yOff, xOff+textW+4, yOff+textH+4), textImg, image.Point{}, draw.Over)
+	for y := 0; y < scaledH; y++ {
+		for x := 0; x < scaledW; x++ {
+			big.Set(x, y, small.At(x/scale, y/scale))
+		}
+	}
 
-	_ = code // reserved for condition/accent styling if needed
+	dstW := float64(scaledW)
+	dstH := float64(scaledH)
+	if dstW > float64(sz) {
+		dstW = float64(sz)
+	}
+	if dstH > float64(sz) {
+		dstH = float64(sz)
+	}
 
+	xOff := (float64(sz) - dstW) / 2
+	yOff := (float64(sz) - dstH) / 2
+	if xOff < 0 {
+		xOff = 0
+	}
+	if yOff < 0 {
+		yOff = 0
+	}
+
+	srcRect := image.Rectangle{Max: image.Point{X: scaledW, Y: scaledH}}
+	dstRect := image.Rectangle{
+		Min: image.Point{X: int(xOff), Y: int(yOff)},
+		Max: image.Point{X: int(xOff + dstW), Y: int(yOff + dstH)},
+	}
+
+	draw.NearestNeighbor.Scale(img, dstRect, big, srcRect, draw.Over, nil)
+
+	_ = code
 	return img
 }
