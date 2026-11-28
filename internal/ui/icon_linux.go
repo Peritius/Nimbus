@@ -14,10 +14,6 @@ import (
 	"github.com/Peritius/Nimbus/internal/gtk"
 )
 
-// appName titles windows that have no better caption of their own, matching the
-// Win32 backend's MessageBox title.
-const appName = "Nimbus"
-
 var appIconOnce sync.Once
 
 // ensureAppIcon installs the icon every Nimbus window inherits. Must be called
