@@ -5,7 +5,6 @@ package qt
 import (
 	"fmt"
 	"log"
-	"strconv"
 	"time"
 
 	"github.com/Peritius/Nimbus/internal/config"
@@ -48,7 +47,7 @@ func buildForm(cfg *config.Config, onFontScale func(int), result chan<- *config.
 		event: func(code, a, b int64) {
 			switch code {
 			case evSearch:
-				gtkKey := int64(settingsform.KeyCity) // reuse key
+				gtkKey := int32(settingsform.KeyCity) // reuse key
 				qtFormReport(gtkKey)
 				query := values[settingsform.KeyCity]
 				if query == "" {
@@ -62,15 +61,15 @@ func buildForm(cfg *config.Config, onFontScale func(int), result chan<- *config.
 					}
 					invoke(func() {
 						qtFormEnable(gtkKey, 1)
-						qtFormListClear(int64(settingsform.KeyResults))
+						qtFormListClear(int32(settingsform.KeyResults))
 						found = res
 						if err != nil || len(res) == 0 {
 							found = nil
-							qtFormListAdd(int64(settingsform.KeyResults), l.NoResults())
+							qtFormListAdd(int32(settingsform.KeyResults), l.NoResults())
 							return
 						}
 						for _, g := range res {
-							qtFormListAdd(int64(settingsform.KeyResults), fmt.Sprintf("%s, %s (%.4f, %.4f)",
+							qtFormListAdd(int32(settingsform.KeyResults), fmt.Sprintf("%s, %s (%.4f, %.4f)",
 								g.Name, g.Country, g.Latitude, g.Longitude))
 						}
 					})
@@ -81,9 +80,9 @@ func buildForm(cfg *config.Config, onFontScale func(int), result chan<- *config.
 					return
 				}
 				g := found[b]
-				qtFormSet(int64(settingsform.KeyCity), g.Name)
-				qtFormSet(int64(settingsform.KeyLat), fmt.Sprintf("%.4f", g.Latitude))
-				qtFormSet(int64(settingsform.KeyLon), fmt.Sprintf("%.4f", g.Longitude))
+				qtFormSet(int32(settingsform.KeyCity), g.Name)
+				qtFormSet(int32(settingsform.KeyLat), fmt.Sprintf("%.4f", g.Latitude))
+				qtFormSet(int32(settingsform.KeyLon), fmt.Sprintf("%.4f", g.Longitude))
 
 			case evSlide:
 				if onFontScale == nil {
