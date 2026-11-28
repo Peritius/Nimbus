@@ -1,3 +1,4 @@
-# Авторы и благодарности
+# Credits
 
-- **Softer** — помощь в проектировании архитектуры и указание на ключевые ошибки в ранних подходах.
+- **Peritius** — Lead developer and maintainer.
+- **Softer** — Architectural guidance and identification of key anti-patterns in early design.
